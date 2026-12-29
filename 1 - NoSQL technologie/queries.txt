@@ -1,0 +1,526 @@
+// =====================================================================================
+// Dotazy – 1. část (MongoDB), případ užití: analýza sítě PID pro plánování dopravy
+// =====================================================================================
+// Data: jízdní řády PID (GTFS) platné 17.–30. 11. 2026, databáze pid,
+//       kolekce routes (linky), stops (zastávky), trips (spoje s vnořenými zastaveními).
+// Referenční pracovní den: středa 18. 11. 2026 (ISODate("2026-11-18T00:00:00Z")).
+//
+// Spuštění všech dotazů 1–14 najednou (výstup se uloží i do /tmp/vystupy.txt v kontejneru):
+//   docker compose exec mongos sh /scripts/run-queries.sh
+//   docker compose cp mongos:/tmp/vystupy.txt ./vystupy.txt
+// Spuštění vybraných dotazů:
+//   docker compose exec mongos sh /scripts/run-queries.sh 4 7
+// Interaktivně: přihlásit se v mongosh uživatelem uvedeným u dotazu a vložit text dotazu:
+//   docker compose exec mongos mongosh -u pid_reader -p --authenticationDatabase admin pid
+//
+// Dotazy 1–11 a 14 spouští analytik pid_reader (role read), dotazy 12 a 13 správce
+// (analyzeShardKey a $shardedDataDistribution vyžadují oprávnění správy clusteru),
+// dotaz 15 je postup s příkazy na hostiteli.
+// =====================================================================================
+
+
+// ===== DOTAZ 01 =====
+// Uživatel: pid_reader
+// Zadání: Jak je složená síť PID? Počet linek podle druhu dopravy včetně nočních,
+//         regionálních a náhradních linek a celkový počet linek v jednom průchodu daty.
+db.routes.aggregate([
+  { $facet: {
+      podle_druhu: [
+        { $group: {
+            _id: "$mode",
+            linek: { $sum: 1 },
+            nocnich: { $sum: { $cond: ["$is_night", 1, 0] } },
+            regionalnich: { $sum: { $cond: ["$is_regional", 1, 0] } },
+            nahradnich: { $sum: { $cond: ["$is_substitute_transport", 1, 0] } }
+        } },
+        { $sort: { linek: -1 } }
+      ],
+      celkem: [ { $count: "linek" } ]
+  } }
+])
+
+
+// ===== DOTAZ 02 =====
+// Uživatel: pid_reader
+// Zadání: Kteří dopravci zajišťují v pracovní den nejvíc spojů? Pro každého dopravce počet
+//         spojů, počet různých linek a ujeté kilometry (součet délek spojů), 10 největších.
+db.trips.aggregate([
+  { $match: { service_dates: ISODate("2026-11-18T00:00:00Z") } },
+  { $group: {
+      _id: "$sub_agency_id",
+      spoju: { $sum: 1 },
+      linky: { $addToSet: "$route_id" },
+      km: { $sum: { $last: "$stop_times.dist_km" } }
+  } },
+  { $lookup: {
+      from: "routes",
+      let: { sid: "$_id" },
+      pipeline: [
+        { $unwind: "$sub_agencies" },
+        { $match: { $expr: { $eq: ["$sub_agencies.sub_agency_id", "$$sid"] } } },
+        { $limit: 1 },
+        { $project: { _id: 0, nazev: "$sub_agencies.name" } }
+      ],
+      as: "dopravce"
+  } },
+  { $project: {
+      _id: 0,
+      sub_agency_id: "$_id",
+      dopravce: { $first: "$dopravce.nazev" },
+      spoju: 1,
+      linek: { $size: "$linky" },
+      vozokm: { $round: ["$km", 0] }
+  } },
+  { $sort: { spoju: -1 } },
+  { $limit: 10 }
+])
+
+
+// ===== DOTAZ 03 =====
+// Uživatel: pid_reader
+// Zadání: Kolik spojů jede v jednotlivých dnech období platnosti dat? Jak se liší pracovní
+//         dny, víkendy a státní svátek 17. 11.? Ke každému dni podíl vůči maximu období.
+db.trips.aggregate([
+  { $unwind: "$service_dates" },
+  { $group: { _id: "$service_dates", spoju: { $sum: 1 } } },
+  { $setWindowFields: {
+      sortBy: { _id: 1 },
+      output: { maximum: { $max: "$spoju", window: { documents: ["unbounded", "unbounded"] } } }
+  } },
+  { $project: {
+      _id: 0,
+      datum: { $dateToString: { date: "$_id", format: "%Y-%m-%d" } },
+      den: { $arrayElemAt: [["ne", "po", "út", "st", "čt", "pá", "so"],
+                            { $subtract: [{ $dayOfWeek: "$_id" }, 1] }] },
+      spoju: 1,
+      podil_z_maxima_pct: { $round: [{ $multiply: [{ $divide: ["$spoju", "$maximum"] }, 100] }, 1] }
+  } },
+  { $sort: { datum: 1 } }
+])
+
+
+// ===== DOTAZ 04 =====
+// Uživatel: pid_reader
+// Zadání: Které zastávky mají v pracovní den nejvíce odjezdů? Odjezdy se sčítají přes
+//         všechna nástupiště zastávky (např. všechna stanoviště Florence), uvádí se i počet
+//         nástupišť a počet různých linek. Posledních zastavení spoje (bez nástupu) se nepočítají.
+db.trips.aggregate([
+  { $match: { service_dates: ISODate("2026-11-18T00:00:00Z") } },
+  { $unwind: "$stop_times" },
+  { $match: { "stop_times.pickup_type": { $ne: 1 } } },
+  { $group: {
+      _id: "$stop_times.stop_id",
+      odjezdu: { $sum: 1 },
+      linky: { $addToSet: "$route_id" }
+  } },
+  { $lookup: { from: "stops", localField: "_id", foreignField: "_id", as: "zastavka" } },
+  { $unwind: "$zastavka" },
+  { $group: {
+      _id: "$zastavka.name",
+      odjezdu: { $sum: "$odjezdu" },
+      nastupist: { $sum: 1 },
+      linky: { $push: "$linky" }
+  } },
+  { $project: {
+      _id: 0,
+      zastavka: "$_id",
+      odjezdu: 1,
+      nastupist: 1,
+      linek: { $size: { $reduce: { input: "$linky", initialValue: [],
+                                   in: { $setUnion: ["$$value", "$$this"] } } } }
+  } },
+  { $sort: { odjezdu: -1 } },
+  { $limit: 10 }
+])
+
+
+// ===== DOTAZ 05 =====
+// Uživatel: pid_reader
+// Zadání: Jak se v pracovní den během dne mění počet vyjíždějících spojů tramvají a metra?
+//         Počet spojů podle hodiny odjezdu z výchozí zastávky (časy po půlnoci jsou
+//         v GTFS větší než 24:00, proto se hodina počítá modulo 24).
+db.routes.aggregate([
+  { $match: { route_type: { $in: [0, 1] } } },
+  { $lookup: {
+      from: "trips",
+      localField: "_id",
+      foreignField: "route_id",
+      pipeline: [
+        { $match: { service_dates: ISODate("2026-11-18T00:00:00Z") } },
+        { $project: { _id: 0, odjezd_s: { $first: "$stop_times.dep_s" } } }
+      ],
+      as: "spoje"
+  } },
+  { $unwind: "$spoje" },
+  { $group: {
+      _id: { $mod: [{ $floor: { $divide: ["$spoje.odjezd_s", 3600] } }, 24] },
+      tramvaj: { $sum: { $cond: [{ $eq: ["$route_type", 0] }, 1, 0] } },
+      metro: { $sum: { $cond: [{ $eq: ["$route_type", 1] }, 1, 0] } }
+  } },
+  { $project: { _id: 0, hodina: "$_id", tramvaj: 1, metro: 1 } },
+  { $sort: { hodina: 1 } }
+])
+
+
+// ===== DOTAZ 06 =====
+// Uživatel: pid_reader
+// Zadání: Které zastávky jsou do 500 m od středu Václavského náměstí? Pro každou zastávku
+//         vzdálenost nejbližšího nástupiště, počet nástupišť, tarifní pásmo a počet
+//         bezbariérových nástupišť. Používá index 2dsphere nad polem location.
+db.stops.aggregate([
+  { $geoNear: {
+      near: { type: "Point", coordinates: [14.4275, 50.0814] },
+      distanceField: "vzdalenost_m",
+      maxDistance: 500,
+      query: { location_type: 0, asw: { $exists: true } },
+      spherical: true
+  } },
+  { $group: {
+      _id: "$name",
+      nejblizsi_m: { $min: "$vzdalenost_m" },
+      nastupist: { $sum: 1 },
+      pasma: { $addToSet: "$zone_id" },
+      bezbarierovych: { $sum: { $cond: [{ $eq: ["$wheelchair_boarding", 1] }, 1, 0] } }
+  } },
+  { $project: {
+      _id: 0,
+      zastavka: "$_id",
+      nejblizsi_m: { $round: ["$nejblizsi_m", 0] },
+      nastupist: 1,
+      pasma: 1,
+      bezbarierovych: 1
+  } },
+  { $sort: { nejblizsi_m: 1 } }
+])
+
+
+// ===== DOTAZ 07 =====
+// Uživatel: pid_reader
+// Zadání: Navazuje na dotaz 6. Které linky obsluhují zastávky do 500 m od středu Václavského
+//         náměstí a kolikrát za pracovní den v této oblasti zastaví? U každé linky druh
+//         dopravy a seznam zastávek v oblasti.
+db.stops.aggregate([
+  { $geoNear: {
+      near: { type: "Point", coordinates: [14.4275, 50.0814] },
+      distanceField: "vzdalenost_m",
+      maxDistance: 500,
+      query: { location_type: 0, asw: { $exists: true } },
+      spherical: true
+  } },
+  { $lookup: {
+      from: "trips",
+      localField: "_id",
+      foreignField: "stop_times.stop_id",
+      pipeline: [
+        { $match: { service_dates: ISODate("2026-11-18T00:00:00Z") } },
+        { $project: { _id: 0, route_id: 1 } }
+      ],
+      as: "spoje"
+  } },
+  { $unwind: "$spoje" },
+  { $group: {
+      _id: "$spoje.route_id",
+      zastaveni: { $sum: 1 },
+      zastavky: { $addToSet: "$name" }
+  } },
+  { $lookup: { from: "routes", localField: "_id", foreignField: "_id", as: "linka" } },
+  { $unwind: "$linka" },
+  { $project: {
+      _id: 0,
+      linka: "$linka.short_name",
+      druh: "$linka.mode",
+      nocni: "$linka.is_night",
+      zastaveni: 1,
+      zastavky: 1
+  } },
+  { $sort: { druh: 1, zastaveni: -1 } }
+])
+
+
+// ===== DOTAZ 08 =====
+// Uživatel: pid_reader
+// Zadání: Které linky povrchové dopravy (tramvaj, autobus, trolejbus) jsou v pracovní den
+//         nejrychlejší a nejpomalejší? Průměrná cestovní rychlost = délka spoje / doba jízdy
+//         z první do poslední zastávky; jen linky s alespoň 20 spoji. Průměr podle druhu dopravy.
+db.trips.aggregate([
+  { $match: { service_dates: ISODate("2026-11-18T00:00:00Z") } },
+  { $project: {
+      route_id: 1,
+      km: { $last: "$stop_times.dist_km" },
+      minut: { $divide: [{ $subtract: [{ $last: "$stop_times.arr_s" },
+                                      { $first: "$stop_times.dep_s" }] }, 60] }
+  } },
+  { $match: { km: { $gt: 0 }, minut: { $gt: 0 } } },
+  { $group: { _id: "$route_id", spoju: { $sum: 1 }, km: { $avg: "$km" }, minut: { $avg: "$minut" } } },
+  { $match: { spoju: { $gte: 20 } } },
+  { $lookup: { from: "routes", localField: "_id", foreignField: "_id", as: "r" } },
+  { $unwind: "$r" },
+  { $match: { "r.route_type": { $in: [0, 3, 11] } } },
+  { $project: {
+      _id: 0,
+      linka: "$r.short_name",
+      druh: "$r.mode",
+      spoju: 1,
+      delka_km: { $round: ["$km", 1] },
+      jizda_min: { $round: ["$minut", 0] },
+      rychlost_kmh: { $round: [{ $divide: ["$km", { $divide: ["$minut", 60] }] }, 1] }
+  } },
+  { $facet: {
+      nejrychlejsi: [ { $sort: { rychlost_kmh: -1 } }, { $limit: 5 } ],
+      nejpomalejsi: [ { $sort: { rychlost_kmh: 1 } }, { $limit: 5 } ],
+      prumer_podle_druhu: [
+        { $group: { _id: "$druh", linek: { $sum: 1 }, rychlost_kmh: { $avg: "$rychlost_kmh" } } },
+        { $project: { _id: 0, druh: "$_id", linek: 1, rychlost_kmh: { $round: ["$rychlost_kmh", 1] } } },
+        { $sort: { rychlost_kmh: -1 } }
+      ]
+  } }
+])
+
+
+// ===== DOTAZ 09 =====
+// Uživatel: pid_reader
+// Zadání: Jak dostupná je síť pro cestující na vozíku? Podíl spojů s garantovaným
+//         bezbariérovým vozidlem podle druhu dopravy (pracovní den) a v témže výsledku
+//         podíl bezbariérových nástupišť podle tarifního pásma (spojení dvou kolekcí $unionWith).
+db.trips.aggregate([
+  { $match: { service_dates: ISODate("2026-11-18T00:00:00Z") } },
+  { $group: {
+      _id: "$route_id",
+      spoju: { $sum: 1 },
+      bezbarierovych: { $sum: { $cond: [{ $eq: ["$wheelchair_accessible", 1] }, 1, 0] } }
+  } },
+  { $lookup: { from: "routes", localField: "_id", foreignField: "_id", as: "r" } },
+  { $unwind: "$r" },
+  { $group: {
+      _id: { typ: "spoje", skupina: "$r.mode" },
+      celkem: { $sum: "$spoju" },
+      bezbarierovych: { $sum: "$bezbarierovych" }
+  } },
+  { $unionWith: {
+      coll: "stops",
+      pipeline: [
+        { $match: { location_type: 0, asw: { $exists: true } } },
+        { $unwind: "$zones" },
+        { $group: {
+            _id: { typ: "nastupiste", skupina: { $concat: ["pásmo ", "$zones"] } },
+            celkem: { $sum: 1 },
+            bezbarierovych: { $sum: { $cond: [{ $eq: ["$wheelchair_boarding", 1] }, 1, 0] } }
+        } }
+      ]
+  } },
+  { $project: {
+      _id: 0,
+      typ: "$_id.typ",
+      skupina: "$_id.skupina",
+      celkem: 1,
+      bezbarierovych: 1,
+      podil_pct: { $round: [{ $multiply: [{ $divide: ["$bezbarierovych", "$celkem"] }, 100] }, 1] }
+  } },
+  { $sort: { typ: 1, podil_pct: -1 } }
+])
+
+
+// ===== DOTAZ 10 =====
+// Uživatel: pid_reader
+// Zadání: Jak často jezdí tramvajová linka 22 během pracovního dne? Interval mezi po sobě
+//         jdoucími odjezdy ze zastávky I. P. Pavlova v jednom směru, souhrnně po hodinách
+//         (průměrný a nejdelší interval). Interval se počítá okenní funkcí $shift.
+const ipp = db.stops.distinct("_id", { name: "I. P. Pavlova", location_type: 0 });
+db.trips.aggregate([
+  { $match: { route_id: "L22", direction_id: 0,
+              service_dates: ISODate("2026-11-18T00:00:00Z"),
+              "stop_times.stop_id": { $in: ipp } } },
+  { $unwind: "$stop_times" },
+  { $match: { "stop_times.stop_id": { $in: ipp } } },
+  { $project: { _id: 0, nastupiste: "$stop_times.stop_id", odjezd_s: "$stop_times.dep_s" } },
+  { $setWindowFields: {
+      partitionBy: "$nastupiste",
+      sortBy: { odjezd_s: 1 },
+      output: { predchozi_s: { $shift: { output: "$odjezd_s", by: -1 } } }
+  } },
+  { $match: { predchozi_s: { $ne: null } } },
+  { $set: { interval_min: { $divide: [{ $subtract: ["$odjezd_s", "$predchozi_s"] }, 60] } } },
+  { $group: {
+      _id: { $mod: [{ $floor: { $divide: ["$odjezd_s", 3600] } }, 24] },
+      odjezdu: { $sum: 1 },
+      interval_prumer_min: { $avg: "$interval_min" },
+      interval_max_min: { $max: "$interval_min" }
+  } },
+  { $project: {
+      _id: 0,
+      hodina: "$_id",
+      odjezdu: 1,
+      interval_prumer_min: { $round: ["$interval_prumer_min", 1] },
+      interval_max_min: 1
+  } },
+  { $sort: { hodina: 1 } }
+])
+
+
+// ===== DOTAZ 11 =====
+// Uživatel: pid_reader
+// Zadání: Kolik zastávek (uzlů) leží v jednotlivých tarifních pásmech a kolik z nich je
+//         hraničních? Hraniční uzel patří do více pásem: buď má nástupiště se zone_id typu
+//         "P,0", nebo jeho nástupiště leží v různých pásmech. Pásma seřazená od centra
+//         (P, 0, B, 1, 2 …), ke každému pásmu tři příklady hraničních zastávek.
+db.stops.aggregate([
+  { $match: { location_type: 0, asw: { $exists: true }, "zones.0": { $exists: true } } },
+  { $group: { _id: "$asw.node_id", nazev: { $first: "$name" }, zones: { $push: "$zones" } } },
+  { $set: { zones: { $reduce: { input: "$zones", initialValue: [],
+                                in: { $setUnion: ["$$value", "$$this"] } } } } },
+  { $set: { pocet_pasem: { $size: "$zones" } } },
+  { $unwind: "$zones" },
+  { $group: {
+      _id: "$zones",
+      zastavek: { $sum: 1 },
+      hranicnich: { $sum: { $cond: [{ $gt: ["$pocet_pasem", 1] }, 1, 0] } },
+      priklady_hranicnich: { $addToSet: { $cond: [{ $gt: ["$pocet_pasem", 1] }, "$nazev", null] } }
+  } },
+  { $set: { poradi: { $switch: {
+      branches: [
+        { case: { $eq: ["$_id", "P"] }, then: -1 },
+        { case: { $eq: ["$_id", "B"] }, then: 0.5 }
+      ],
+      default: { $toInt: "$_id" }
+  } } } },
+  { $project: {
+      _id: 0,
+      pasmo: "$_id",
+      zastavek: 1,
+      hranicnich: 1,
+      podil_hranicnich_pct: { $round: [{ $multiply: [{ $divide: ["$hranicnich", "$zastavek"] }, 100] }, 1] },
+      priklady_hranicnich: { $slice: [{ $sortArray: {
+          input: { $filter: { input: "$priklady_hranicnich", cond: { $ne: ["$$this", null] } } },
+          sortBy: 1 } }, 3] },
+      poradi: 1
+  } },
+  { $sort: { poradi: 1 } },
+  { $unset: "poradi" }
+])
+
+
+// ===== DOTAZ 12 =====
+// Uživatel: admin
+// Zadání: Je zvolený shard key kolekce trips vhodný? Porovnání tří kandidátů pomocí
+//         analyzeShardKey (vlastnosti klíče: počet různých hodnot, jedinečnost, četnost
+//         nejčastější hodnoty, monotónnost). Hodnotí se všechny dokumenty kolekce.
+const kandidati = [
+  { _id: 1 },
+  { route_id: "hashed" },
+  { route_id: "hashed", _id: 1 }
+];
+kandidati.map(k => {
+  try {
+    const r = db.adminCommand({
+      analyzeShardKey: "pid.trips",
+      key: k,
+      keyCharacteristics: true,
+      readWriteDistribution: false,
+      sampleSize: 85952
+    });
+    const c = r.keyCharacteristics;
+    return {
+      klic: JSON.stringify(k),
+      dokumentu: c.numDocsSampled ?? c.numDocsTotal,
+      ruznych_hodnot: c.numDistinctValues,
+      jedinecny: c.isUnique,
+      nejcastejsi_hodnota_cetnost: c.mostCommonValues?.[0]?.frequency,
+      monotonnost: c.monotonicity?.type,
+      prum_velikost_dokumentu_B: c.avgDocSizeBytes
+    };
+  } catch (e) {
+    return { klic: JSON.stringify(k), chyba: e.message };
+  }
+})
+
+
+// ===== DOTAZ 13 =====
+// Uživatel: admin
+// Zadání: Navazuje na dotaz 12. Jak jsou data shardovaných kolekcí skutečně rozložena na
+//         shardy při zvoleném shard key? Pro trips a stops počet vlastněných dokumentů, velikost,
+//         podíl na celku, osiřelé dokumenty (po migraci chunku) a počet chunků na každém shardu.
+//         ($shardedDataDistribution vyžaduje roli správy clusteru, proto uživatel admin.)
+const cfg = db.getSiblingDB("config");
+const chunky = ns => {
+  const c = cfg.collections.findOne({ _id: ns });
+  return Object.fromEntries(cfg.chunks.aggregate([
+    { $match: { uuid: c.uuid } },
+    { $group: { _id: "$shard", n: { $sum: 1 } } },
+    { $sort: { _id: 1 } }
+  ]).toArray().map(x => [x._id, x.n]));
+};
+db.getSiblingDB("admin").aggregate([
+  { $shardedDataDistribution: {} },
+  { $match: { ns: { $in: ["pid.trips", "pid.stops"] } } },
+  { $unwind: "$shards" },
+  { $group: {
+      _id: "$ns",
+      celkem: { $sum: "$shards.numOwnedDocuments" },
+      shardy: { $push: {
+          shard: "$shards.shardName",
+          dokumentu: "$shards.numOwnedDocuments",
+          velikost_MB: { $round: [{ $divide: ["$shards.ownedSizeBytes", 1048576] }, 1] },
+          osirelych: "$shards.numOrphanedDocs"
+      } }
+  } },
+  { $project: {
+      _id: 0,
+      kolekce: "$_id",
+      celkem: 1,
+      shardy: { $map: {
+          input: { $sortArray: { input: "$shardy", sortBy: { shard: 1 } } },
+          as: "s",
+          in: { $mergeObjects: ["$$s", { podil_pct: { $round: [
+                  { $multiply: [{ $divide: ["$$s.dokumentu", "$celkem"] }, 100] }, 1] } }] }
+      } }
+  } },
+  { $sort: { kolekce: 1 } }
+]).toArray().map(d => ({ ...d, chunky_na_shardech: chunky(d.kolekce) }))
+
+
+// ===== DOTAZ 14 =====
+// Uživatel: pid_reader
+// Zadání: Jak shard key ovlivňuje směrování dotazů? Plány dvou dotazů na spoje: podle linky
+//         (obsahuje shard key route_id -> cílený dotaz na jeden shard) a podle cílové stanice
+//         (bez shard key -> dotaz na všechny shardy). Pro každý dotaz typ plánu, oslovené shardy,
+//         počet vrácených a prohlédnutých dokumentů a čas.
+const plany = [
+  ["se shard key (route_id = L22)", db.trips.find({ route_id: "L22" }).explain("executionStats")],
+  ["bez shard key (headsign = Bílá Hora)", db.trips.find({ headsign: "Bílá Hora" }).explain("executionStats")]
+];
+plany.map(([nazev, e]) => ({
+  dotaz: nazev,
+  typ_planu: e.queryPlanner.winningPlan.stage,
+  shardy: e.queryPlanner.winningPlan.shards.map(s => s.shardName),
+  vraceno: e.executionStats.nReturned,
+  prohledano_dokumentu: e.executionStats.totalDocsExamined,
+  prohledano_klicu_indexu: e.executionStats.totalKeysExamined,
+  cas_ms: e.executionStats.executionTimeMillis
+}))
+
+
+// ===== DOTAZ 15 =====
+// Uživatel: ručně
+// Zadání: Co se stane při výpadku primárního uzlu shardu shard2rs? Shard2rs je zároveň
+//         primární shard databáze pid, takže na něm leží i neshardovaná kolekce routes.
+//         Sleduje se stav sady, čtení přes mongos a zápis s writeConcern majority
+//         před výpadkem, během něj a po obnovení uzlu.
+// Postup – příkazy se spouštějí na hostiteli postupně v tomto pořadí:
+//
+// 1) Stav před výpadkem
+//    docker compose exec mongos sh /scripts/rs-stav.sh shard2rs
+//    docker compose exec mongos sh /scripts/failover-dotaz.sh
+//
+// 2) Výpadek primárního uzlu
+//    docker compose stop shard2-a
+//
+// 3) Během výpadku (ihned a znovu asi po 15 s)
+//    docker compose exec mongos sh /scripts/rs-stav.sh shard2rs
+//    docker compose exec mongos sh /scripts/failover-dotaz.sh
+//
+// 4) Obnovení uzlu
+//    docker compose start shard2-a
+//
+// 5) Po obnovení (asi po 30 s, než uzel dožene replikaci a díky prioritě 2 převezme roli PRIMARY)
+//    docker compose exec mongos sh /scripts/rs-stav.sh shard2rs
+//    docker compose exec mongos sh /scripts/failover-dotaz.sh
