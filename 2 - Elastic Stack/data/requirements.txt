@@ -1,4 +1,7 @@
+# Knihovny Pythonu pro přípravu dat (priprava_dat.py) a analýzu (analyza_dat.ipynb), Python 3.12+
 pandas==3.0.5
+numpy==2.5.3
+openpyxl==3.1.5
 matplotlib==3.11.2
 notebook==7.7.0
 ipykernel==7.4.0

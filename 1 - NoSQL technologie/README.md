@@ -262,6 +262,217 @@ shard3-c   SECONDARY  routes=     0  stops=  6552  trips= 27474
 databáze pid: primární shard = shard2rs
 ```
 
+Zadání požaduje doložit distribuci také výstupy `sh.status()` a `db.collection.getShardDistribution()`.
+Oba vypisuje skript `scripts/distribuce.sh` (spuštění: `docker compose exec mongos sh /scripts/distribuce.sh`).
+Výstup pochází z čistého startu (`docker compose down -v` a `up -d`), spuštěn přibližně 5 hodin po importu.
+
+**`sh.status({ verbose: true })`** – reprezentativní část (stav balanceru a databáze `pid`; úvodní výpis shardů
+a `shardedDataDistribution` se shoduje s výstupem `check.sh` výše):
+
+```
+balancer
+{
+  'Currently enabled': 'yes',
+  'Currently running': 'no',
+  'Failed balancer rounds in last 5 attempts': 0,
+  'Migration Results for the last 24 hours': { '2': 'Success' }
+}
+---
+databases
+[
+  {
+    database: { _id: 'config', primary: 'config', partitioned: true },
+    collections: {
+      'config.system.sessions': {
+        shardKey: { _id: 1 },
+        unique: false,
+        balancing: true,
+        allowMigrations: true,
+        chunkMetadata: [ { shard: 'shard1rs', nChunks: 1 } ],
+        chunks: [
+          { min: { _id: MinKey() }, max: { _id: MaxKey() }, 'on shard': 'shard1rs', 'last modified': Timestamp({ t: 1, i: 0 }) }
+        ],
+        tags: []
+      }
+    }
+  },
+  {
+    database: {
+      _id: 'pid',
+      primary: 'shard2rs',
+      version: {
+        uuid: UUID('17905903-947f-4fd9-9175-b63c40e1e353'),
+        timestamp: Timestamp({ t: 1798795636, i: 141 }),
+        lastMod: 1
+      }
+    },
+    collections: {
+      'pid.stops': {
+        shardKey: { _id: 'hashed' },
+        unique: false,
+        balancing: true,
+        allowMigrations: true,
+        chunkMetadata: [
+          { shard: 'shard1rs', nChunks: 1 },
+          { shard: 'shard2rs', nChunks: 1 },
+          { shard: 'shard3rs', nChunks: 1 }
+        ],
+        chunks: [
+          { min: { _id: MinKey() }, max: { _id: Long('-3074457345618258602') }, 'on shard': 'shard3rs', 'last modified': Timestamp({ t: 1, i: 0 }) },
+          { min: { _id: Long('-3074457345618258602') }, max: { _id: Long('3074457345618258602') }, 'on shard': 'shard1rs', 'last modified': Timestamp({ t: 1, i: 1 }) },
+          { min: { _id: Long('3074457345618258602') }, max: { _id: MaxKey() }, 'on shard': 'shard2rs', 'last modified': Timestamp({ t: 1, i: 2 }) }
+        ],
+        tags: []
+      },
+      'pid.trips': {
+        shardKey: { route_id: 'hashed', _id: 1 },
+        unique: false,
+        balancing: true,
+        allowMigrations: true,
+        chunkMetadata: [
+          { shard: 'shard1rs', nChunks: 1 },
+          { shard: 'shard2rs', nChunks: 1 },
+          { shard: 'shard3rs', nChunks: 1 }
+        ],
+        chunks: [
+          { min: { route_id: MinKey(), _id: MinKey() }, max: { route_id: Long('-2213258498804773463'), _id: '618_400_260901' }, 'on shard': 'shard3rs', 'last modified': Timestamp({ t: 3, i: 2 }) },
+          { min: { route_id: Long('-2213258498804773463'), _id: '618_400_260901' }, max: { route_id: Long('3074457345618258602'), _id: MinKey() }, 'on shard': 'shard1rs', 'last modified': Timestamp({ t: 3, i: 1 }) },
+          { min: { route_id: Long('3074457345618258602'), _id: MinKey() }, max: { route_id: MaxKey(), _id: MaxKey() }, 'on shard': 'shard2rs', 'last modified': Timestamp({ t: 1, i: 2 }) }
+        ],
+        tags: []
+      }
+    }
+  }
+]
+```
+
+**`db.trips.getShardDistribution()` a `db.stops.getShardDistribution()`:**
+
+```
+==================================================================
+2) db.trips.getShardDistribution() – dokumenty a velikost dat na shardech
+==================================================================
+Shard shard1rs at shard1rs/shard1-a:27017,shard1-b:27017,shard1-c:27017
+{
+  data: '114.79MiB',
+  docs: 28536,
+  chunks: 1,
+  'estimated data per chunk': '114.79MiB',
+  'estimated docs per chunk': 28536
+}
+---
+Shard shard3rs at shard3rs/shard3-a:27017,shard3-b:27017,shard3-c:27017
+{
+  data: '99.56MiB',
+  docs: 27474,
+  chunks: 1,
+  'estimated data per chunk': '99.56MiB',
+  'estimated docs per chunk': 27474
+}
+---
+Shard shard2rs at shard2rs/shard2-a:27017,shard2-b:27017,shard2-c:27017
+{
+  data: '109.14MiB',
+  docs: 29942,
+  chunks: 1,
+  'estimated data per chunk': '109.14MiB',
+  'estimated docs per chunk': 29942
+}
+---
+Totals
+{
+  data: '323.5MiB',
+  docs: 85952,
+  chunks: 3,
+  'Shard shard1rs': [
+    '35.48 % data',
+    '33.19 % docs in cluster',
+    '4KiB avg obj size on shard'
+  ],
+  'Shard shard3rs': [
+    '30.77 % data',
+    '31.96 % docs in cluster',
+    '3KiB avg obj size on shard'
+  ],
+  'Shard shard2rs': [
+    '33.73 % data',
+    '34.83 % docs in cluster',
+    '3KiB avg obj size on shard'
+  ]
+}
+
+==================================================================
+2) db.stops.getShardDistribution() – dokumenty a velikost dat na shardech
+==================================================================
+Shard shard1rs at shard1rs/shard1-a:27017,shard1-b:27017,shard1-c:27017
+{
+  data: '1.73MiB',
+  docs: 6666,
+  chunks: 1,
+  'estimated data per chunk': '1.73MiB',
+  'estimated docs per chunk': 6666
+}
+---
+Shard shard3rs at shard3rs/shard3-a:27017,shard3-b:27017,shard3-c:27017
+{
+  data: '1.7MiB',
+  docs: 6552,
+  chunks: 1,
+  'estimated data per chunk': '1.7MiB',
+  'estimated docs per chunk': 6552
+}
+---
+Shard shard2rs at shard2rs/shard2-a:27017,shard2-b:27017,shard2-c:27017
+{
+  data: '1.75MiB',
+  docs: 6723,
+  chunks: 1,
+  'estimated data per chunk': '1.75MiB',
+  'estimated docs per chunk': 6723
+}
+---
+Totals
+{
+  data: '5.19MiB',
+  docs: 19941,
+  chunks: 3,
+  'Shard shard1rs': [
+    '33.45 % data',
+    '33.42 % docs in cluster',
+    '273B avg obj size on shard'
+  ],
+  'Shard shard3rs': [
+    '32.82 % data',
+    '32.85 % docs in cluster',
+    '272B avg obj size on shard'
+  ],
+  'Shard shard2rs': [
+    '33.72 % data',
+    '33.71 % docs in cluster',
+    '273B avg obj size on shard'
+  ]
+}
+```
+
+**Interpretace:**
+
+- **Databáze `pid`** má primární shard **shard2rs** (pevně nastavený v `init-cluster.js`, viz [Sharding](#sharding-minimálně-3)),
+  na něm leží neshardovaná kolekce `routes`.
+- **`pid.stops`** (`_id` hashovaný) – MongoDB při shardování prázdné kolekce rozdělil prostor hashů na 3 stejně
+  velké rozsahy (hranice ±3 074 457 345 618 258 602, tj. třetiny rozsahu 64bitového hashe) a každý přidělil jinému
+  shardu. Díky rovnoměrnému hashi je rozložení téměř dokonalé: **33,4 / 33,7 / 32,9 %** dokumentů i dat.
+- **`pid.trips`** (`route_id` hashovaný + `_id`) – začínal stejnými třetinami, ale linky mají velmi rozdílný počet
+  spojů, takže po importu měl jeden shard víc dat. Balancer provedl **2 úspěšné migrace** (`Migration Results for
+  the last 24 hours: 2 Success`) a posunul hranici mezi shard3rs a shard1rs doprostřed jedné linky
+  (`route_id: -2213258498804773463, _id: '618_400_260901'`) – právě to umožňuje `_id` ve složeném shard key.
+  Výsledek: **33,2 / 34,8 / 32,0 %** dokumentů a 35,5 / 33,7 / 30,8 % dat (114,8 / 109,1 / 99,6 MiB).
+- **Počet chunků je 1 na každém shardu**, přestože chunk má až 115 MiB a nastavená velikost je 8 MB. Od MongoDB 7.0
+  balancer nevyrovnává počet chunků, ale **objem dat** – migruje, dokud rozdíl mezi shardy nepřekročí 3 × velikost
+  chunku (24 MB). Automerger pak sousední chunky na stejném shardu sloučí (`last modified` s hodnotou `t: 3` ukazuje
+  chunky změněné migrací a sloučením). Rozdíl 114,8 − 99,6 = 15,2 MiB je pod prahem, data jsou tedy vyvážená.
+- **Osiřelé dokumenty** (`numOrphanedDocs`) jsou už **0** – dočasné kopie po migraci chunku (ve výpisu `check.sh`
+  hned po importu 4 042 na shard1rs) byly po uplynutí `orphanCleanupDelaySecs` (15 min) smazány.
+
 Distribuci dále rozebírá [dotaz 13](#dotaz-13) (`$shardedDataDistribution`) a směrování dotazů
 [dotaz 14](#dotaz-14) (`explain`).
 
@@ -425,7 +636,7 @@ služby skončí s kódem 0 a počty dokumentů se nezmění.
 
 Pomocné skripty spouštěné ručně (`docker compose exec mongos sh /scripts/…`): `check.sh` (kontrola clusteru),
 `run-queries.sh` (dotazy z `queries.txt`), `rs-stav.sh` a `failover-dotaz.sh` (dotaz 15), `pacelc.sh` (měření
-latence), `autorizace.sh` (ukázka oprávnění).
+latence), `autorizace.sh` (ukázka oprávnění), `distribuce.sh` (výstupy `sh.status()` a `getShardDistribution()`).
 
 ### Omezení prostředků
 
@@ -2594,11 +2805,16 @@ Výstupy z konzole v dokumentaci pocházejí ze skutečného běhu řešení. Za
 
 - Anthropic. *Claude* [nástroj AI]. https://claude.ai
 - Docker. *Docker Compose – Control startup and shutdown order*. https://docs.docker.com/compose/how-tos/startup-order/
-- Docker Hub. *mongo – Official Image*. https://hub.docker.com/_/mongo
+- Docker. *Docker Desktop* [nástroj pro běh kontejnerů]. https://www.docker.com/products/docker-desktop/
 - Docker Hub. *haohanyang/compass-web*. https://hub.docker.com/r/haohanyang/compass-web
+- Docker Hub. *mongo – Official Image*. https://hub.docker.com/_/mongo
+- Git. *Git* [systém pro správu verzí]. https://git-scm.com
+- GitHub. *GitHub* [hosting repozitáře]. https://github.com
 - Google. *GTFS Schedule Reference*. https://gtfs.org/documentation/schedule/reference/
 - Graphviz. *Graphviz – Graph Visualization Software* [nástroj pro schéma architektury]. https://graphviz.org
+- JetBrains. *IntelliJ IDEA* [vývojové prostředí, správa repozitáře]. https://www.jetbrains.com/idea/
 - Matplotlib. *Matplotlib documentation*. https://matplotlib.org/stable/
+- Microsoft. *Visual Studio Code* [editor]. https://code.visualstudio.com
 - MongoDB. *analyzeShardKey (database command)*. https://www.mongodb.com/docs/manual/reference/command/analyzeShardKey/
 - MongoDB. *Deploy a Self-Managed Sharded Cluster with Keyfile Authentication*. https://www.mongodb.com/docs/manual/tutorial/deploy-sharded-cluster-with-keyfile-access-control/
 - MongoDB. *Hashed Sharding*. https://www.mongodb.com/docs/manual/core/hashed-sharding/
@@ -2609,7 +2825,10 @@ Výstupy z konzole v dokumentaci pocházejí ze skutečného běhu řešení. Za
 - MongoDB. *$shardedDataDistribution (aggregation stage)*. https://www.mongodb.com/docs/manual/reference/operator/aggregation/shardedDataDistribution/
 - MongoDB. *WiredTiger Storage Engine*. https://www.mongodb.com/docs/manual/core/wiredtiger/
 - MongoDB. *Write Concern*. https://www.mongodb.com/docs/manual/reference/write-concern/
+- NumPy. *NumPy documentation*. https://numpy.org/doc/
 - pandas. *pandas documentation*. https://pandas.pydata.org/docs/
-- PID. *Otevřená data PID* (licence CC BY 4.0, ROPID). https://pid.cz/o-systemu/opendata/
 - PID. *Jízdní řády PID ve formátu GTFS* (PID_GTFS.zip, staženo 17. 11. 2026). https://data.pid.cz/PID_GTFS.zip
+- PID. *Otevřená data PID* (licence CC BY 4.0, ROPID). https://pid.cz/o-systemu/opendata/
+- Project Jupyter. *Jupyter Notebook*. https://jupyter.org
 - Přednášky předmětu: *Data, databáze, NoSQL a Big Data*; *MongoDB*; *Semestrální projekt – prezentace zadání 2026*.
+- Python Software Foundation. *Python* [jazyk pro přípravu a analýzu dat]. https://www.python.org

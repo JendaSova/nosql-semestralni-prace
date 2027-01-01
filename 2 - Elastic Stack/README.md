@@ -567,17 +567,26 @@ Vizualizace a dashboard jsem v Kibaně vytvářel sám podle návrhu; veškerý 
 
 - Anthropic. *Claude* [nástroj AI]. https://claude.ai
 - Docker. *Docker Compose – Control startup and shutdown order*. https://docs.docker.com/compose/how-tos/startup-order/
+- Docker. *Docker Desktop* [nástroj pro běh kontejnerů]. https://www.docker.com/products/docker-desktop/
 - Elastic. *Cluster allocation explain API*. https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-cluster-allocation-explain
 - Elastic. *Composable index templates*. https://www.elastic.co/docs/manage-data/data-store/templates
+- Elastic. *Csv filter plugin* (Logstash). https://www.elastic.co/docs/reference/logstash/plugins/plugins-filters-csv
 - Elastic. *Elasticsearch output plugin* (Logstash). https://www.elastic.co/docs/reference/logstash/plugins/plugins-outputs-elasticsearch
 - Elastic. *ES|QL reference*. https://www.elastic.co/docs/reference/query-languages/esql
 - Elastic. *File input plugin* (Logstash). https://www.elastic.co/docs/reference/logstash/plugins/plugins-inputs-file
-- Elastic. *Csv filter plugin* (Logstash). https://www.elastic.co/docs/reference/logstash/plugins/plugins-filters-csv
 - Elastic. *Install Elasticsearch with Docker*. https://www.elastic.co/docs/deploy-manage/deploy/self-managed/install-elasticsearch-docker-compose
 - Elastic. *Kibana Lens*. https://www.elastic.co/docs/explore-analyze/visualize/lens
 - Elastic. *Size your shards*. https://www.elastic.co/docs/deploy-manage/production-guidance/optimize-performance/size-shards
+- Git. *Git* [systém pro správu verzí]. https://git-scm.com
+- GitHub. *GitHub* [hosting repozitáře]. https://github.com
+- JetBrains. *IntelliJ IDEA* [vývojové prostředí, správa repozitáře]. https://www.jetbrains.com/idea/
 - Matplotlib. *Matplotlib documentation*. https://matplotlib.org/stable/
+- Microsoft. *Visual Studio Code* [editor]. https://code.visualstudio.com
+- NumPy. *NumPy documentation*. https://numpy.org/doc/
 - Open-Meteo. *Historical Weather API* (licence CC BY 4.0). https://open-meteo.com/en/docs/historical-weather-api
+- openpyxl. *openpyxl documentation* [čtení souborů xlsx]. https://openpyxl.readthedocs.io
 - OTE, a.s. *Roční zprávy – výsledky denního trhu s elektřinou ČR*. https://www.ote-cr.cz/
 - pandas. *pandas documentation*. https://pandas.pydata.org/docs/
+- Project Jupyter. *Jupyter Notebook*. https://jupyter.org
+- Python Software Foundation. *Python* [jazyk pro přípravu a analýzu dat]. https://www.python.org
 - SEMS+. *Portál pro monitoring fotovoltaických elektráren* [zdroj dat FVE, vlastní export].
