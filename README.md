@@ -6,7 +6,7 @@ Kód studenta: I2500866
 
 Studijní program: Aplikovaná Informatika
 
-Předmět (název a zkratka): KIKM/NOSQL
+Předmět (název a zkratka): NoSQL Databáze KIKM/NOSQL
 
 Akademický rok: 2026/2027
 
@@ -15,6 +15,16 @@ Zvolená NoSQL databáze (Redis / MongoDB / Apache Cassandra): MongoDB
 Téma 1. části: Jízdní řády Pražské integrované dopravy (PID, formát GTFS) ve shardovaném clusteru MongoDB 9.0.4
 
 Téma 2. části: Domácí fotovoltaika, počasí a spotové ceny elektřiny (1. 11. 2025 – 31. 10. 2026) v Elastic Stacku 9.6.0
+
+## Repozitář a odevzdání
+
+- **Git repozitář:** https://github.com/JendaSova/nosql-semestralni-prace (větev `main`)
+- ZIP odevzdaný v kurzu obsahuje celý repozitář **kromě souboru `1 - NoSQL technologie/data/PID_GTFS.zip`**
+  (44 MB, původní jízdní řády PID ve formátu GTFS), který se kvůli limitu 50 MB do odevzdávacího formuláře nevejde.
+  Soubor je součástí repozitáře na GitHubu (kontrolní součet v `1 - NoSQL technologie/data/SHA256SUMS`).
+  **Ke spuštění řešení není potřeba** – import dat používá připravené soubory `routes.jsonl.gz`, `stops.jsonl.gz`
+  a `trips.jsonl.gz`; `PID_GTFS.zip` slouží jen jako vstup skriptu `data/priprava_dat.py`, kterým lze tyto soubory
+  znovu vytvořit.
 
 ## Přehled řešení
 
