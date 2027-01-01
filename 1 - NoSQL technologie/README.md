@@ -111,7 +111,7 @@ Data jsou rozdělena do **3 shardů** (`shard1rs`, `shard2rs`, `shard3rs`). Shar
 |---|---|---|---|
 | `trips` (85 952 dok., ~320 MB) | `{ route_id: "hashed", _id: 1 }` | 8 MB | hash linky rozprostře linky rovnoměrně, dotaz na linku jde na 1 shard, `_id` dovolí rozdělit i velkou linku |
 | `stops` (19 941 dok., ~5 MB) | `{ _id: "hashed" }` | 1 MB | rovnoměrné rozložení; dotazy jsou hlavně geografické, takže lepší cílení klíčem nehrozí |
-| `routes` (871 dok.) | – (neshardovaná) | – | malý číselník, leží celý na primárním shardu databáze (shard2rs) |
+| `routes` (871 dok.) | – (neshardovaná) | – | malý číselník, leží celý na primárním shardu databáze – shard2rs je nastaven pevně v `scripts/init-cluster.js` (krok 5: `enableSharding` s `primaryShard`), jinak by ho MongoDB volil automaticky podle objemu dat a mezi čistými starty by se lišil |
 
 Volba shard key pro `trips` je doložena metrikami `analyzeShardKey` v [dotazu 12](#dotaz-12): rozsahový klíč
 `{ _id: 1 }` je monotónní (všechny nové zápisy by šly na jeden shard), samotný `{ route_id: "hashed" }` má jen
@@ -2573,10 +2573,22 @@ Při práci byl použit nástroj **Claude (Anthropic, model Claude Opus 5.5)** v
 Veškerý výstup jsem spouštěl na vlastním počítači (Windows 11, Docker Desktop), ověřoval a podle výsledků
 upravoval. Co bylo nutné opravit:
 
+- port 8080 pro Compass Web byl na mém počítači obsazený jiným programem – výchozí hodnota `COMPASS_PORT`
+  v `.env.example` změněna na 18080 (port 8080 bývá obsazený často),
+- kontrolní skript vypisoval `state=undefined`, protože MongoDB 9.0 už ve výpisu shardů pole `state` nevrací;
+  doplněny počty dokumentů na jednotlivých uzlech, které zadání vyžaduje,
+- dotaz 11 řadil pásma 12 a 13 chybně a hraniční uzly počítal jen z jednoho nástupiště,
 - skript dotazů vypisoval zápornou dobu běhu kvůli korekci hodin virtuálního stroje Dockeru,
 - v první verzi dotazů chyběl povinný dotaz s `$shardedDataDistribution` (doplněn jako dotaz 13),
+- v grafu notebooku byla chybně zařazena pásma s více hodnotami,
+- `init-replset.js` po restartu s existujícími daty občas volal `rs.initiate()` na už inicializovanou sadu
+  (souběh: mongod přijímal spojení dřív, než z disku načetl konfiguraci replikační sady) – chybu jsem zjistil
+  při opakovaném spuštění; opraveno čekáním na načtení konfigurace a ošetřením odpovědi `AlreadyInitialized`,
+- primární shard databáze `pid` volil MongoDB automaticky, takže se při čistém startu lišil od dokumentace
+  (shard1rs místo shard2rs) – v `init-cluster.js` doplněno pevné nastavení `primaryShard: "shard2rs"`
+  před vytvořením kolekcí.
 
-Výstupy z konzole v dokumentaci pocházejí ze skutečného běhu řešení.
+Výstupy z konzole v dokumentaci pocházejí ze skutečného běhu řešení. Za správnost odevzdaného řešení odpovídám já.
 
 ## Zdroje
 
