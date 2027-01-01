@@ -1,0 +1,19 @@
+# Konfigurace Elasticsearch – jeden uzel se zapnutým zabezpečením
+cluster.name: fve-elk
+node.name: es01
+
+# naslouchat na všech rozhraních kontejneru (Kibana a Logstash se připojují ze sítě Docker)
+network.host: 0.0.0.0
+
+# jediný uzel: nehledá další uzly, sám se zvolí hlavním uzlem a nevynucuje produkční kontroly startu
+discovery.type: single-node
+
+# zabezpečení (autentizace a autorizace) musí zůstat zapnuté
+xpack.security.enabled: true
+# TLS je povinné jen při více uzlech; na jednom uzlu je šifrování HTTP volitelné a zde vypnuté
+# (porty jsou zveřejněné jen na 127.0.0.1, viz docker-compose.yml)
+xpack.security.http.ssl.enabled: false
+xpack.security.transport.ssl.enabled: false
+
+# bezplatná licence Basic (zabezpečení, Kibana Lens, ES|QL)
+xpack.license.self_generated.type: basic

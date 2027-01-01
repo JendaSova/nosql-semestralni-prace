@@ -1,0 +1,10 @@
+# Konfigurace Logstashe
+node.name: logstash
+# API pro kontrolu stavu (healthcheck) jen uvnitř kontejneru
+api.http.host: "127.0.0.1"
+api.http.port: 9600
+# pole ze souborů zůstávají pod vlastními názvy (bez přejmenování podle ECS)
+pipeline.ecs_compatibility: disabled
+# konfigurace pipeline se po startu nemění, automatické načítání změn není potřeba
+config.reload.automatic: false
+log.level: info

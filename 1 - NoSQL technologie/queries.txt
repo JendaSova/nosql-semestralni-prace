@@ -103,7 +103,8 @@ db.trips.aggregate([
 // Uživatel: pid_reader
 // Zadání: Které zastávky mají v pracovní den nejvíce odjezdů? Odjezdy se sčítají přes
 //         všechna nástupiště zastávky (např. všechna stanoviště Florence), uvádí se i počet
-//         nástupišť a počet různých linek. Posledních zastavení spoje (bez nástupu) se nepočítají.
+//         nástupišť a počet různých linek. Počítají se zastavení s možností nástupu
+//         (zastavení s pickup_type 1, kde nastoupit nelze, se vynechávají).
 db.trips.aggregate([
   { $match: { service_dates: ISODate("2026-11-18T00:00:00Z") } },
   { $unwind: "$stop_times" },

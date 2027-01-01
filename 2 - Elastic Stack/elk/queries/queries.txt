@@ -1,18 +1,1211 @@
 # Dotazy ve formátu konzole Dev Tools (Query DSL a ES|QL).
 # Každý dotaz obsahuje: číslo a zadání v přirozeném jazyce, přesný dotaz,
 # výstup z konzole, vysvětlení a interpretaci výsledku.
+#
+# Indexy: fve (1 dokument = 1 den), pocasi (1 dokument = 1 hodina), ceny (1 dokument = 1 čtvrthodina).
+# Dotazy lze vložit do Kibana -> Dev Tools -> Console, nebo spustit všechny najednou:
+#   docker compose run --rm --entrypoint bash setup /setup/run-queries.sh
+# (skript čte tento soubor, každý dotaz pošle do Elasticsearch a výstupy vypíše)
 
 # ==================================================================
 # Dotaz 1
 # ==================================================================
 # Zadání:
+# Najdi deset nejlevnějších čtvrthodin letního pololetí, kdy byla spotová cena záporná
+# v době kolem poledne (10:00–14:59 místního času) o víkendech a svátcích.
+# U každé vypiš čas, typ dne, cenu v EUR/MWh i Kč/MWh. Zjisti i celkový počet takových čtvrthodin.
 #
 # Vysvětlení:
+# bool/filter – všechny podmínky jsou v kontextu filtru (ano/ne, bez výpočtu skóre, výsledky
+# se dají cachovat): term na logických a klíčových polích, terms pro dva typy dne, range na hodině.
+# sort podle ceny vzestupně a jako druhý klíč podle času; track_total_hits vrátí přesný počet
+# všech shod (nejen prvních 10). _source omezuje vrácená pole.
 #
 # Interpretace:
+# Shodu splňuje 460 čtvrthodin (115 hodin): tolikrát byla v letním pololetí o víkendu nebo svátku
+# mezi 10:00 a 14:59 cena na denním trhu záporná. Všech deset nejlevnějších připadá na 1. 5. 2026
+# (pátek, státní svátek), osm z nich má cenu −500 EUR/MWh, což je dolní cenový limit
+# jednotného evropského denního trhu (SDAC). Svátek s nízkou poptávkou průmyslu, jasné poledne a velká výroba FVE
+# v celé Evropě vytvořily přebytek, za jehož odběr se platilo až 12 180 Kč/MWh. Pro domácí FVE z toho plyne,
+# že v takových chvílích nemá smysl posílat přetoky do sítě za spotovou cenu; výhodnější je energii uložit
+# do baterie, ohřát vodu, nebo přetoky omezit.
 
-GET /<index>/_search
+GET /ceny/_search
 {
+  "track_total_hits": true,
+  "size": 10,
+  "_source": ["cas_mistni", "typ_dne", "den_v_tydnu", "cena_eur_mwh", "cena_czk_mwh"],
+  "query": {
+    "bool": {
+      "filter": [
+        { "term":  { "obdobi": "leto" } },
+        { "term":  { "zaporna_cena": true } },
+        { "terms": { "typ_dne": ["vikend", "svatek"] } },
+        { "range": { "hodina": { "gte": 10, "lte": 14 } } }
+      ]
+    }
+  },
+  "sort": [
+    { "cena_eur_mwh": "asc" },
+    { "@timestamp": "asc" }
+  ]
 }
 
 # Výstup:
+# {
+#   "took" : 11,
+#   "timed_out" : false,
+#   "_shards" : {
+#     "total" : 1,
+#     "successful" : 1,
+#     "skipped" : 0,
+#     "failed" : 0
+#   },
+#   "hits" : {
+#     "total" : {
+#       "value" : 460,
+#       "relation" : "eq"
+#     },
+#     "max_score" : null,
+#     "hits" : [
+#       {
+#         "_index" : "ceny",
+#         "_id" : "2026-05-01T10:45:00Z",
+#         "_score" : null,
+#         "_source" : {
+#           "cas_mistni" : "2026-05-01T12:45:00+02:00",
+#           "cena_eur_mwh" : -500.0,
+#           "cena_czk_mwh" : -12180.0,
+#           "den_v_tydnu" : "5 pá",
+#           "typ_dne" : "svatek"
+#         },
+#         "sort" : [
+#           -500.0,
+#           1777632300000
+#         ]
+#       },
+#       {
+#         "_index" : "ceny",
+#         "_id" : "2026-05-01T11:00:00Z",
+#         "_score" : null,
+#         "_source" : {
+#           "cas_mistni" : "2026-05-01T13:00:00+02:00",
+#           "cena_eur_mwh" : -500.0,
+#           "cena_czk_mwh" : -12180.0,
+#           "den_v_tydnu" : "5 pá",
+#           "typ_dne" : "svatek"
+#         },
+#         "sort" : [
+#           -500.0,
+#           1777633200000
+#         ]
+#       },
+#       {
+#         "_index" : "ceny",
+#         "_id" : "2026-05-01T11:15:00Z",
+#         "_score" : null,
+#         "_source" : {
+#           "cas_mistni" : "2026-05-01T13:15:00+02:00",
+#           "cena_eur_mwh" : -500.0,
+#           "cena_czk_mwh" : -12180.0,
+#           "den_v_tydnu" : "5 pá",
+#           "typ_dne" : "svatek"
+#         },
+#         "sort" : [
+#           -500.0,
+#           1777634100000
+#         ]
+#       },
+#       {
+#         "_index" : "ceny",
+#         "_id" : "2026-05-01T11:30:00Z",
+#         "_score" : null,
+#         "_source" : {
+#           "cas_mistni" : "2026-05-01T13:30:00+02:00",
+#           "cena_eur_mwh" : -500.0,
+#           "cena_czk_mwh" : -12180.0,
+#           "den_v_tydnu" : "5 pá",
+#           "typ_dne" : "svatek"
+#         },
+#         "sort" : [
+#           -500.0,
+#           1777635000000
+#         ]
+#       },
+#       {
+#         "_index" : "ceny",
+#         "_id" : "2026-05-01T11:45:00Z",
+#         "_score" : null,
+#         "_source" : {
+#           "cas_mistni" : "2026-05-01T13:45:00+02:00",
+#           "cena_eur_mwh" : -500.0,
+#           "cena_czk_mwh" : -12180.0,
+#           "den_v_tydnu" : "5 pá",
+#           "typ_dne" : "svatek"
+#         },
+#         "sort" : [
+#           -500.0,
+#           1777635900000
+#         ]
+#       },
+#       {
+#         "_index" : "ceny",
+#         "_id" : "2026-05-01T12:00:00Z",
+#         "_score" : null,
+#         "_source" : {
+#           "cas_mistni" : "2026-05-01T14:00:00+02:00",
+#           "cena_eur_mwh" : -500.0,
+#           "cena_czk_mwh" : -12180.0,
+#           "den_v_tydnu" : "5 pá",
+#           "typ_dne" : "svatek"
+#         },
+#         "sort" : [
+#           -500.0,
+#           1777636800000
+#         ]
+#       },
+#       {
+#         "_index" : "ceny",
+#         "_id" : "2026-05-01T12:15:00Z",
+#         "_score" : null,
+#         "_source" : {
+#           "cas_mistni" : "2026-05-01T14:15:00+02:00",
+#           "cena_eur_mwh" : -500.0,
+#           "cena_czk_mwh" : -12180.0,
+#           "den_v_tydnu" : "5 pá",
+#           "typ_dne" : "svatek"
+#         },
+#         "sort" : [
+#           -500.0,
+#           1777637700000
+#         ]
+#       },
+#       {
+#         "_index" : "ceny",
+#         "_id" : "2026-05-01T12:30:00Z",
+#         "_score" : null,
+#         "_source" : {
+#           "cas_mistni" : "2026-05-01T14:30:00+02:00",
+#           "cena_eur_mwh" : -500.0,
+#           "cena_czk_mwh" : -12180.0,
+#           "den_v_tydnu" : "5 pá",
+#           "typ_dne" : "svatek"
+#         },
+#         "sort" : [
+#           -500.0,
+#           1777638600000
+#         ]
+#       },
+#       {
+#         "_index" : "ceny",
+#         "_id" : "2026-05-01T12:45:00Z",
+#         "_score" : null,
+#         "_source" : {
+#           "cas_mistni" : "2026-05-01T14:45:00+02:00",
+#           "cena_eur_mwh" : -416.39,
+#           "cena_czk_mwh" : -10143.26,
+#           "den_v_tydnu" : "5 pá",
+#           "typ_dne" : "svatek"
+#         },
+#         "sort" : [
+#           -416.39,
+#           1777639500000
+#         ]
+#       },
+#       {
+#         "_index" : "ceny",
+#         "_id" : "2026-05-01T10:30:00Z",
+#         "_score" : null,
+#         "_source" : {
+#           "cas_mistni" : "2026-05-01T12:30:00+02:00",
+#           "cena_eur_mwh" : -353.69,
+#           "cena_czk_mwh" : -8615.888,
+#           "den_v_tydnu" : "5 pá",
+#           "typ_dne" : "svatek"
+#         },
+#         "sort" : [
+#           -353.69,
+#           1777631400000
+#         ]
+#       }
+#     ]
+#   }
+# }
+
+# ==================================================================
+# Dotaz 2
+# ==================================================================
+# Zadání:
+# Jaké bylo v poledne (hodina 12) průměrné a maximální sluneční záření a průměrná teplota
+# při kategoriích oblačnosti končících na „jasno“ (tj. jasno a polojasno), zvlášť v zimním
+# a letním pololetí? Kolik takových poledních hodin bylo?
+#
+# Vysvětlení:
+# wildcard na poli typu keyword (*jasno zachytí „jasno“ i „polojasno“; zástupný znak na začátku
+# je pomalejší, protože Elasticsearch musí projít všechny termy – u 4 kategorií to nevadí).
+# size 0 – nezajímají nás dokumenty, jen agregace. terms podle období, vnořené terms podle
+# kategorie a metriky avg/max. order _key řadí kategorie abecedně.
+#
+# Interpretace:
+# V poledne bylo jasno nebo polojasno 126krát (45 hodin v zimním a 81 v letním pololetí). Při jasné obloze
+# je polední záření v létě v průměru 718 W/m², v zimě 492 W/m² (asi 68 % letní hodnoty, maxima 865 a 801 W/m²);
+# rozdíl způsobuje nižší výška Slunce nad obzorem v zimě. Polojasno snižuje letní průměr o zhruba 44 W/m².
+# V zimě vyšel polojasný průměr nepatrně vyšší než jasný, ale jde jen o 9 hodin, takže rozdíl
+# není průkazný (navíc část polojasných hodin připadá na březen a duben se sluncem výše).
+# Nízká zimní výroba FVE (dotaz 4) tedy není dána slabým zářením za jasného dne, ale tím,
+# že jasných poledních hodin je v zimě málo a dny jsou krátké.
+
+GET /pocasi/_search
+{
+  "size": 0,
+  "query": {
+    "bool": {
+      "filter": [
+        { "wildcard": { "kategorie_oblacnosti": { "value": "*jasno" } } },
+        { "term": { "hodina": 12 } }
+      ]
+    }
+  },
+  "aggs": {
+    "obdobi": {
+      "terms": { "field": "obdobi", "order": { "_key": "desc" } },
+      "aggs": {
+        "kategorie": {
+          "terms": { "field": "kategorie_oblacnosti", "order": { "_key": "asc" } },
+          "aggs": {
+            "prumer_zareni_wm2": { "avg": { "field": "zareni_wm2" } },
+            "max_zareni_wm2":    { "max": { "field": "zareni_wm2" } },
+            "prumer_teplota_c":  { "avg": { "field": "teplota_c" } }
+          }
+        }
+      }
+    }
+  }
+}
+
+# Výstup:
+# {
+#   "took" : 7,
+#   "timed_out" : false,
+#   "_shards" : {
+#     "total" : 1,
+#     "successful" : 1,
+#     "skipped" : 0,
+#     "failed" : 0
+#   },
+#   "hits" : {
+#     "total" : {
+#       "value" : 126,
+#       "relation" : "eq"
+#     },
+#     "max_score" : null,
+#     "hits" : [ ]
+#   },
+#   "aggregations" : {
+#     "obdobi" : {
+#       "doc_count_error_upper_bound" : 0,
+#       "sum_other_doc_count" : 0,
+#       "buckets" : [
+#         {
+#           "key" : "zima",
+#           "doc_count" : 45,
+#           "kategorie" : {
+#             "doc_count_error_upper_bound" : 0,
+#             "sum_other_doc_count" : 0,
+#             "buckets" : [
+#               {
+#                 "key" : "jasno",
+#                 "doc_count" : 36,
+#                 "prumer_zareni_wm2" : {
+#                   "value" : 491.5
+#                 },
+#                 "max_zareni_wm2" : {
+#                   "value" : 801.0
+#                 },
+#                 "prumer_teplota_c" : {
+#                   "value" : 6.919444461042683
+#                 }
+#               },
+#               {
+#                 "key" : "polojasno",
+#                 "doc_count" : 9,
+#                 "prumer_zareni_wm2" : {
+#                   "value" : 499.44444444444446
+#                 },
+#                 "max_zareni_wm2" : {
+#                   "value" : 784.0
+#                 },
+#                 "prumer_teplota_c" : {
+#                   "value" : 6.522222254011366
+#                 }
+#               }
+#             ]
+#           }
+#         },
+#         {
+#           "key" : "leto",
+#           "doc_count" : 81,
+#           "kategorie" : {
+#             "doc_count_error_upper_bound" : 0,
+#             "sum_other_doc_count" : 0,
+#             "buckets" : [
+#               {
+#                 "key" : "jasno",
+#                 "doc_count" : 44,
+#                 "prumer_zareni_wm2" : {
+#                   "value" : 718.4545454545455
+#                 },
+#                 "max_zareni_wm2" : {
+#                   "value" : 865.0
+#                 },
+#                 "prumer_teplota_c" : {
+#                   "value" : 22.581818103790283
+#                 }
+#               },
+#               {
+#                 "key" : "polojasno",
+#                 "doc_count" : 37,
+#                 "prumer_zareni_wm2" : {
+#                   "value" : 674.5945945945946
+#                 },
+#                 "max_zareni_wm2" : {
+#                   "value" : 870.0
+#                 },
+#                 "prumer_teplota_c" : {
+#                   "value" : 20.018918913763923
+#                 }
+#               }
+#             ]
+#           }
+#         }
+#       ]
+#     }
+#   }
+# }
+
+# ==================================================================
+# Dotaz 3 (pokročilý – časový histogram a podmíněná agregace)
+# ==================================================================
+# Zadání:
+# Pro každý kalendářní měsíc (místního času) spočítej průměrnou, minimální a maximální
+# spotovou cenu v EUR/MWh, počet čtvrthodin a počet čtvrthodin se zápornou cenou.
+#
+# Vysvětlení:
+# date_histogram s calendar_interval month a time_zone Europe/Prague – hranice měsíců jsou
+# místní půlnoci, ne UTC (bez time_zone by první hodina měsíce v ČR spadla do předchozího měsíce).
+# format určuje tvar klíče. stats vrátí count/min/max/avg/sum jedním průchodem.
+# Agregace filter počítá jen dokumenty splňující podmínku (záporná cena) uvnitř každého měsíce.
+# min_doc_count 0 + extended_bounds zaručí všech 12 měsíců.
+#
+# Interpretace:
+# Měsíční průměr spotové ceny se pohyboval mezi 81,8 EUR/MWh (duben 2026) a 181,0 EUR/MWh (říjen 2026).
+# Záporné ceny jsou výrazně sezónní: od prosince do ledna žádné, nejvíce v dubnu (385 čtvrthodin, 13,4 %),
+# květnu (258) a červnu (192), tedy v měsících s vysokou výrobou FVE a ještě nízkou spotřebou na chlazení.
+# Nejnižší ceny (−489,28 a −500 EUR/MWh) padly v dubnu a květnu, nejvyšší (692,19 EUR/MWh) v červnu.
+# Počty čtvrthodin potvrzují správné zpracování času: březen má 2 972 (31 × 96 − 4, přechod na letní čas),
+# říjen 2 980 (+ 4, přechod na zimní čas). Bez time_zone by histogram počítal měsíce v UTC a první
+# hodina (v létě dvě) každého měsíce by se započítala do předchozího.
+# hits.total ukazuje 10000 s relation "gte": Elasticsearch ve výchozím stavu počítá shody přesně jen do 10 000
+# (track_total_hits); přesný počet dokumentů je součet doc_count všech měsíců (35 040).
+# Hodnoty min jako −9,829999923706055 vznikají tím, že pole je typu float (32 bitů) – viz README, kapitola šablon.
+
+GET /ceny/_search
+{
+  "size": 0,
+  "aggs": {
+    "mesice": {
+      "date_histogram": {
+        "field": "@timestamp",
+        "calendar_interval": "month",
+        "time_zone": "Europe/Prague",
+        "format": "yyyy-MM",
+        "min_doc_count": 0,
+        "extended_bounds": { "min": "2025-11", "max": "2026-10" }
+      },
+      "aggs": {
+        "cena": { "stats": { "field": "cena_eur_mwh" } },
+        "zaporne": { "filter": { "term": { "zaporna_cena": true } } }
+      }
+    }
+  }
+}
+
+# Výstup:
+# {
+#   "took" : 15,
+#   "timed_out" : false,
+#   "_shards" : {
+#     "total" : 1,
+#     "successful" : 1,
+#     "skipped" : 0,
+#     "failed" : 0
+#   },
+#   "hits" : {
+#     "total" : {
+#       "value" : 10000,
+#       "relation" : "gte"
+#     },
+#     "max_score" : null,
+#     "hits" : [ ]
+#   },
+#   "aggregations" : {
+#     "mesice" : {
+#       "buckets" : [
+#         {
+#           "key_as_string" : "2025-11",
+#           "key" : 1761951600000,
+#           "doc_count" : 2880,
+#           "zaporne" : {
+#             "doc_count" : 1
+#           },
+#           "cena" : {
+#             "count" : 2880,
+#             "min" : -9.829999923706055,
+#             "max" : 396.04998779296875,
+#             "avg" : 111.5010763734579,
+#             "sum" : 321123.0999555588
+#           }
+#         },
+#         {
+#           "key_as_string" : "2025-12",
+#           "key" : 1764543600000,
+#           "doc_count" : 2976,
+#           "zaporne" : {
+#             "doc_count" : 0
+#           },
+#           "cena" : {
+#             "count" : 2976,
+#             "min" : 44.959999084472656,
+#             "max" : 366.6300048828125,
+#             "avg" : 107.0206553448913,
+#             "sum" : 318493.4703063965
+#           }
+#         },
+#         {
+#           "key_as_string" : "2026-01",
+#           "key" : 1767222000000,
+#           "doc_count" : 2976,
+#           "zaporne" : {
+#             "doc_count" : 0
+#           },
+#           "cena" : {
+#             "count" : 2976,
+#             "min" : 14.020000457763672,
+#             "max" : 340.69000244140625,
+#             "avg" : 130.92063846222817,
+#             "sum" : 389619.820063591
+#           }
+#         },
+#         {
+#           "key_as_string" : "2026-02",
+#           "key" : 1769900400000,
+#           "doc_count" : 2688,
+#           "zaporne" : {
+#             "doc_count" : 14
+#           },
+#           "cena" : {
+#             "count" : 2688,
+#             "min" : -0.47999998927116394,
+#             "max" : 240.57000732421875,
+#             "avg" : 107.3997618553722,
+#             "sum" : 288690.5598672405
+#           }
+#         },
+#         {
+#           "key_as_string" : "2026-03",
+#           "key" : 1772319600000,
+#           "doc_count" : 2972,
+#           "zaporne" : {
+#             "doc_count" : 29
+#           },
+#           "cena" : {
+#             "count" : 2972,
+#             "min" : -4.71999979019165,
+#             "max" : 383.4599914550781,
+#             "avg" : 109.91550461409368,
+#             "sum" : 326668.8797130864
+#           }
+#         },
+#         {
+#           "key_as_string" : "2026-04",
+#           "key" : 1774994400000,
+#           "doc_count" : 2880,
+#           "zaporne" : {
+#             "doc_count" : 385
+#           },
+#           "cena" : {
+#             "count" : 2880,
+#             "min" : -489.2799987792969,
+#             "max" : 299.3999938964844,
+#             "avg" : 81.81788883326226,
+#             "sum" : 235635.5198397953
+#           }
+#         },
+#         {
+#           "key_as_string" : "2026-05",
+#           "key" : 1777586400000,
+#           "doc_count" : 2976,
+#           "zaporne" : {
+#             "doc_count" : 258
+#           },
+#           "cena" : {
+#             "count" : 2976,
+#             "min" : -500.0,
+#             "max" : 407.30999755859375,
+#             "avg" : 97.87882058177223,
+#             "sum" : 291287.37005135417
+#           }
+#         },
+#         {
+#           "key_as_string" : "2026-06",
+#           "key" : 1780264800000,
+#           "doc_count" : 2880,
+#           "zaporne" : {
+#             "doc_count" : 192
+#           },
+#           "cena" : {
+#             "count" : 2880,
+#             "min" : -52.9900016784668,
+#             "max" : 692.1900024414062,
+#             "avg" : 108.11115264677404,
+#             "sum" : 311360.11962270923
+#           }
+#         },
+#         {
+#           "key_as_string" : "2026-07",
+#           "key" : 1782856800000,
+#           "doc_count" : 2976,
+#           "zaporne" : {
+#             "doc_count" : 128
+#           },
+#           "cena" : {
+#             "count" : 2976,
+#             "min" : -11.100000381469727,
+#             "max" : 358.0,
+#             "avg" : 109.92851814590658,
+#             "sum" : 327147.27000221796
+#           }
+#         },
+#         {
+#           "key_as_string" : "2026-08",
+#           "key" : 1785535200000,
+#           "doc_count" : 2976,
+#           "zaporne" : {
+#             "doc_count" : 57
+#           },
+#           "cena" : {
+#             "count" : 2976,
+#             "min" : -5.130000114440918,
+#             "max" : 487.3800048828125,
+#             "avg" : 138.2059979718385,
+#             "sum" : 411301.0499641914
+#           }
+#         },
+#         {
+#           "key_as_string" : "2026-09",
+#           "key" : 1788213600000,
+#           "doc_count" : 2880,
+#           "zaporne" : {
+#             "doc_count" : 57
+#           },
+#           "cena" : {
+#             "count" : 2880,
+#             "min" : -3.2899999618530273,
+#             "max" : 689.780029296875,
+#             "avg" : 150.11547248352565,
+#             "sum" : 432332.56075255387
+#           }
+#         },
+#         {
+#           "key_as_string" : "2026-10",
+#           "key" : 1790805600000,
+#           "doc_count" : 2980,
+#           "zaporne" : {
+#             "doc_count" : 1
+#           },
+#           "cena" : {
+#             "count" : 2980,
+#             "min" : -4.639999866485596,
+#             "max" : 551.8300170898438,
+#             "avg" : 180.98772152190242,
+#             "sum" : 539343.4101352692
+#           }
+#         }
+#       ]
+#     }
+#   }
+# }
+
+# ==================================================================
+# Dotaz 4 (pokročilý – pipeline agregace bucket_script a bucket_sort)
+# ==================================================================
+# Zadání:
+# Pro každý měsíc sečti výrobu FVE, přetoky do sítě, nákup ze sítě a spotřebu domu
+# a dopočítej měsíční soběstačnost domu v % = (spotřeba − nákup) / spotřeba · 100
+# a podíl vlastní spotřeby výroby v % = (výroba − přetoky) / výroba · 100.
+# Měsíce seřaď od nejvyšší výroby.
+#
+# Vysvětlení:
+# terms podle pole mesic (12 hodnot, size 12). sum sčítá denní hodnoty. bucket_script je
+# pipeline agregace – počítá s výsledky jiných agregací téhož bucketu (buckets_path mapuje
+# názvy proměnných na agregace), ne s dokumenty. bucket_sort pak buckety přeřadí podle součtu
+# výroby. Měsíční soběstačnost se nesmí počítat jako průměr denních procent (dny mají různou
+# spotřebu), proto se počítá z měsíčních součtů.
+#
+# Interpretace:
+# Výroba se mezi měsíci liší až 25násobně: červenec 1 446 kWh, prosinec 58,6 kWh. Soběstačnost domu
+# (podíl spotřeby pokrytý vlastní výrobou a baterií) dosahuje v létě 66–84 %, od listopadu do února jen 4–14 %.
+# Podíl vlastní spotřeby výroby je naopak v zimě téměř 100 % (celá malá výroba se spotřebuje doma, přetoky
+# do sítě byly do konce dubna 2026 nulové), zatímco v červnu až srpnu se doma využije jen 50–57 % výroby
+# a zbytek odchází do sítě – právě v hodinách, kdy bývají spotové ceny nejnižší (dotazy 1 a 5).
+# Výsledek ukazuje, že se domácnost bez nákupu ze sítě obejde jen v létě; větší baterie by zvýšila
+# vlastní spotřebu v létě, ale zimní soběstačnost by téměř nezměnila, protože v zimě chybí výroba.
+
+GET /fve/_search
+{
+  "size": 0,
+  "aggs": {
+    "mesice": {
+      "terms": { "field": "mesic", "size": 12 },
+      "aggs": {
+        "vyroba":    { "sum": { "field": "vyroba_kwh" } },
+        "do_site":   { "sum": { "field": "do_site_kwh" } },
+        "nakup":     { "sum": { "field": "nakup_kwh" } },
+        "spotreba":  { "sum": { "field": "spotreba_domu_kwh" } },
+        "sobestacnost_pct": {
+          "bucket_script": {
+            "buckets_path": { "s": "spotreba", "n": "nakup" },
+            "script": "params.s > 0 ? Math.round((params.s - params.n) / params.s * 1000) / 10.0 : 0"
+          }
+        },
+        "vlastni_spotreba_vyroby_pct": {
+          "bucket_script": {
+            "buckets_path": { "v": "vyroba", "d": "do_site" },
+            "script": "params.v > 0 ? Math.round((params.v - params.d) / params.v * 1000) / 10.0 : 0"
+          }
+        },
+        "razeni": {
+          "bucket_sort": { "sort": [ { "vyroba": { "order": "desc" } } ] }
+        }
+      }
+    }
+  }
+}
+
+# Výstup:
+# {
+#   "took" : 17,
+#   "timed_out" : false,
+#   "_shards" : {
+#     "total" : 1,
+#     "successful" : 1,
+#     "skipped" : 0,
+#     "failed" : 0
+#   },
+#   "hits" : {
+#     "total" : {
+#       "value" : 365,
+#       "relation" : "eq"
+#     },
+#     "max_score" : null,
+#     "hits" : [ ]
+#   },
+#   "aggregations" : {
+#     "mesice" : {
+#       "doc_count_error_upper_bound" : 0,
+#       "sum_other_doc_count" : 0,
+#       "buckets" : [
+#         {
+#           "key" : "2026-07",
+#           "doc_count" : 31,
+#           "vyroba" : {
+#             "value" : 1446.0999946594238
+#           },
+#           "do_site" : {
+#             "value" : 693.6900015436113
+#           },
+#           "nakup" : {
+#             "value" : 146.66999989748
+#           },
+#           "spotreba" : {
+#             "value" : 899.0800065994263
+#           },
+#           "sobestacnost_pct" : {
+#             "value" : 83.7
+#           },
+#           "vlastni_spotreba_vyroby_pct" : {
+#             "value" : 52.0
+#           }
+#         },
+#         {
+#           "key" : "2026-06",
+#           "doc_count" : 30,
+#           "vyroba" : {
+#             "value" : 1328.299997329712
+#           },
+#           "do_site" : {
+#             "value" : 570.0200052559376
+#           },
+#           "nakup" : {
+#             "value" : 140.41000139713287
+#           },
+#           "spotreba" : {
+#             "value" : 898.6899948120117
+#           },
+#           "sobestacnost_pct" : {
+#             "value" : 84.4
+#           },
+#           "vlastni_spotreba_vyroby_pct" : {
+#             "value" : 57.1
+#           }
+#         },
+#         {
+#           "key" : "2026-08",
+#           "doc_count" : 31,
+#           "vyroba" : {
+#             "value" : 1299.1000089645386
+#           },
+#           "do_site" : {
+#             "value" : 650.7999976873398
+#           },
+#           "nakup" : {
+#             "value" : 182.9299999475479
+#           },
+#           "spotreba" : {
+#             "value" : 831.229998588562
+#           },
+#           "sobestacnost_pct" : {
+#             "value" : 78.0
+#           },
+#           "vlastni_spotreba_vyroby_pct" : {
+#             "value" : 49.9
+#           }
+#         },
+#         {
+#           "key" : "2026-05",
+#           "doc_count" : 31,
+#           "vyroba" : {
+#             "value" : 1143.3000030517578
+#           },
+#           "do_site" : {
+#             "value" : 285.6500036418438
+#           },
+#           "nakup" : {
+#             "value" : 309.8000023365021
+#           },
+#           "spotreba" : {
+#             "value" : 1167.4500007629395
+#           },
+#           "sobestacnost_pct" : {
+#             "value" : 73.5
+#           },
+#           "vlastni_spotreba_vyroby_pct" : {
+#             "value" : 75.0
+#           }
+#         },
+#         {
+#           "key" : "2026-09",
+#           "doc_count" : 30,
+#           "vyroba" : {
+#             "value" : 1036.3999967575073
+#           },
+#           "do_site" : {
+#             "value" : 320.86000145226717
+#           },
+#           "nakup" : {
+#             "value" : 373.5699985027313
+#           },
+#           "spotreba" : {
+#             "value" : 1089.109992980957
+#           },
+#           "sobestacnost_pct" : {
+#             "value" : 65.7
+#           },
+#           "vlastni_spotreba_vyroby_pct" : {
+#             "value" : 69.0
+#           }
+#         },
+#         {
+#           "key" : "2026-04",
+#           "doc_count" : 30,
+#           "vyroba" : {
+#             "value" : 798.3000066280365
+#           },
+#           "do_site" : {
+#             "value" : 2.5700000058859587
+#           },
+#           "nakup" : {
+#             "value" : 601.9899969100952
+#           },
+#           "spotreba" : {
+#             "value" : 1397.7200050354004
+#           },
+#           "sobestacnost_pct" : {
+#             "value" : 56.9
+#           },
+#           "vlastni_spotreba_vyroby_pct" : {
+#             "value" : 99.7
+#           }
+#         },
+#         {
+#           "key" : "2026-10",
+#           "doc_count" : 31,
+#           "vyroba" : {
+#             "value" : 618.3000020980835
+#           },
+#           "do_site" : {
+#             "value" : 165.81000023148954
+#           },
+#           "nakup" : {
+#             "value" : 585.2799997329712
+#           },
+#           "spotreba" : {
+#             "value" : 1037.7700023651123
+#           },
+#           "sobestacnost_pct" : {
+#             "value" : 43.6
+#           },
+#           "vlastni_spotreba_vyroby_pct" : {
+#             "value" : 73.2
+#           }
+#         },
+#         {
+#           "key" : "2026-03",
+#           "doc_count" : 31,
+#           "vyroba" : {
+#             "value" : 508.30000019073486
+#           },
+#           "do_site" : {
+#             "value" : 1.8200000002980232
+#           },
+#           "nakup" : {
+#             "value" : 692.6600008010864
+#           },
+#           "spotreba" : {
+#             "value" : 1199.140001296997
+#           },
+#           "sobestacnost_pct" : {
+#             "value" : 42.2
+#           },
+#           "vlastni_spotreba_vyroby_pct" : {
+#             "value" : 99.6
+#           }
+#         },
+#         {
+#           "key" : "2026-02",
+#           "doc_count" : 28,
+#           "vyroba" : {
+#             "value" : 167.9000009894371
+#           },
+#           "do_site" : {
+#             "value" : 0.3399999924004078
+#           },
+#           "nakup" : {
+#             "value" : 1094.1300067901611
+#           },
+#           "spotreba" : {
+#             "value" : 1261.689998626709
+#           },
+#           "sobestacnost_pct" : {
+#             "value" : 13.3
+#           },
+#           "vlastni_spotreba_vyroby_pct" : {
+#             "value" : 99.8
+#           }
+#         },
+#         {
+#           "key" : "2026-01",
+#           "doc_count" : 31,
+#           "vyroba" : {
+#             "value" : 84.09999934583902
+#           },
+#           "do_site" : {
+#             "value" : 0.03999999910593033
+#           },
+#           "nakup" : {
+#             "value" : 1455.1800003051758
+#           },
+#           "spotreba" : {
+#             "value" : 1539.2400016784668
+#           },
+#           "sobestacnost_pct" : {
+#             "value" : 5.5
+#           },
+#           "vlastni_spotreba_vyroby_pct" : {
+#             "value" : 100.0
+#           }
+#         },
+#         {
+#           "key" : "2025-11",
+#           "doc_count" : 30,
+#           "vyroba" : {
+#             "value" : 70.70000080019236
+#           },
+#           "do_site" : {
+#             "value" : 0.1099999975413084
+#           },
+#           "nakup" : {
+#             "value" : 445.49999618530273
+#           },
+#           "spotreba" : {
+#             "value" : 516.0900001525879
+#           },
+#           "sobestacnost_pct" : {
+#             "value" : 13.7
+#           },
+#           "vlastni_spotreba_vyroby_pct" : {
+#             "value" : 99.8
+#           }
+#         },
+#         {
+#           "key" : "2025-12",
+#           "doc_count" : 31,
+#           "vyroba" : {
+#             "value" : 58.600000113248825
+#           },
+#           "do_site" : {
+#             "value" : 0.029999999329447746
+#           },
+#           "nakup" : {
+#             "value" : 1311.5100059509277
+#           },
+#           "spotreba" : {
+#             "value" : 1370.0800018310547
+#           },
+#           "sobestacnost_pct" : {
+#             "value" : 4.3
+#           },
+#           "vlastni_spotreba_vyroby_pct" : {
+#             "value" : 99.9
+#           }
+#         }
+#       ]
+#     }
+#   }
+# }
+
+# ==================================================================
+# Dotaz 5 (pokročilý – vnořené agregace s percentily)
+# ==================================================================
+# Zadání:
+# Jak se liší rozdělení spotových cen v pásmu peak (8–20 h) a offpeak podle typu dne
+# (pracovní den, víkend, svátek) v roce 2026? Pro každou kombinaci vypiš počet čtvrthodin,
+# průměr a 5., 50. (medián) a 95. percentil ceny.
+#
+# Vysvětlení:
+# range na @timestamp s time_zone – hranice roku 2026 jako místní půlnoc 1. 1. 2026.
+# Dvojí vnořené terms (pásmo → typ dne) vytvoří kombinace kategorií; percentiles odhaduje
+# kvantily algoritmem TDigest (u desítek tisíc hodnot prakticky přesně). Medián je odolný
+# proti extrémům (−500 / +692 EUR/MWh), které průměr vychylují.
+#
+# Interpretace:
+# Rok 2026 v datech znamená leden až říjen (data končí 31. 10. 2026). Peak a offpeak mají stejný počet
+# čtvrthodin (14 592), protože obě pásma trvají 12 hodin. Překvapivě je offpeak v pracovní dny dražší
+# (průměr 144,7, medián 136,8 EUR/MWh) než peak (123,1 / 121,5): solární výroba kolem poledne stlačuje cenu
+# uvnitř pásma peak, zatímco ranní a večerní hodiny bez slunce jsou drahé („kachní křivka“). O víkendech
+# a svátcích je peak ještě levnější (medián kolem 66 EUR/MWh) a 5. percentil je záporný (víkend −13,2,
+# svátek −114,3 EUR/MWh) – nejméně v 5 % víkendových a svátečních čtvrthodin pásma peak se za elektřinu doplácelo.
+# Svátky mají nejširší rozpětí (5.–95. percentil −114 až 314), ale jen 432 čtvrthodin v každém pásmu, proto
+# jsou méně spolehlivé. Medián je zde vhodnější ukazatel než průměr, protože extrémy ±500 EUR/MWh průměr posouvají.
+
+GET /ceny/_search
+{
+  "size": 0,
+  "query": {
+    "bool": {
+      "filter": [
+        { "range": { "@timestamp": { "gte": "2026-01-01", "lt": "2027-01-01", "time_zone": "Europe/Prague" } } }
+      ]
+    }
+  },
+  "aggs": {
+    "pasmo": {
+      "terms": { "field": "pasmo" },
+      "aggs": {
+        "typ_dne": {
+          "terms": { "field": "typ_dne" },
+          "aggs": {
+            "prumer": { "avg": { "field": "cena_eur_mwh" } },
+            "kvantily": { "percentiles": { "field": "cena_eur_mwh", "percents": [5, 50, 95] } }
+          }
+        }
+      }
+    }
+  }
+}
+
+# Výstup:
+# {
+#   "took" : 50,
+#   "timed_out" : false,
+#   "_shards" : {
+#     "total" : 1,
+#     "successful" : 1,
+#     "skipped" : 0,
+#     "failed" : 0
+#   },
+#   "hits" : {
+#     "total" : {
+#       "value" : 10000,
+#       "relation" : "gte"
+#     },
+#     "max_score" : null,
+#     "hits" : [ ]
+#   },
+#   "aggregations" : {
+#     "pasmo" : {
+#       "doc_count_error_upper_bound" : 0,
+#       "sum_other_doc_count" : 0,
+#       "buckets" : [
+#         {
+#           "key" : "offpeak",
+#           "doc_count" : 14592,
+#           "typ_dne" : {
+#             "doc_count_error_upper_bound" : 0,
+#             "sum_other_doc_count" : 0,
+#             "buckets" : [
+#               {
+#                 "key" : "pracovni_den",
+#                 "doc_count" : 10032,
+#                 "prumer" : {
+#                   "value" : 144.6960735339582
+#                 },
+#                 "kvantily" : {
+#                   "values" : {
+#                     "5.0" : 86.01895571389174,
+#                     "50.0" : 136.82362053361763,
+#                     "95.0" : 232.07876653754653
+#                   }
+#                 }
+#               },
+#               {
+#                 "key" : "vikend",
+#                 "doc_count" : 4128,
+#                 "prumer" : {
+#                   "value" : 122.80623055453134
+#                 },
+#                 "kvantily" : {
+#                   "values" : {
+#                     "5.0" : 60.33731945335284,
+#                     "50.0" : 119.62484629265207,
+#                     "95.0" : 192.57441316675258
+#                   }
+#                 }
+#               },
+#               {
+#                 "key" : "svatek",
+#                 "doc_count" : 432,
+#                 "prumer" : {
+#                   "value" : 128.3759490251541
+#                 },
+#                 "kvantily" : {
+#                   "values" : {
+#                     "5.0" : 9.107000160217286,
+#                     "50.0" : 121.3650016784668,
+#                     "95.0" : 246.88349456787108
+#                   }
+#                 }
+#               }
+#             ]
+#           }
+#         },
+#         {
+#           "key" : "peak",
+#           "doc_count" : 14592,
+#           "typ_dne" : {
+#             "doc_count_error_upper_bound" : 0,
+#             "sum_other_doc_count" : 0,
+#             "buckets" : [
+#               {
+#                 "key" : "pracovni_den",
+#                 "doc_count" : 10032,
+#                 "prumer" : {
+#                   "value" : 123.10560410979046
+#                 },
+#                 "kvantily" : {
+#                   "values" : {
+#                     "5.0" : 5.510573681812652,
+#                     "50.0" : 121.45756365906783,
+#                     "95.0" : 245.23457676650844
+#                   }
+#                 }
+#               },
+#               {
+#                 "key" : "vikend",
+#                 "doc_count" : 4128,
+#                 "prumer" : {
+#                   "value" : 66.59375245028082
+#                 },
+#                 "kvantily" : {
+#                   "values" : {
+#                     "5.0" : -13.247817719891998,
+#                     "50.0" : 66.32035224616935,
+#                     "95.0" : 189.52880188891166
+#                   }
+#                 }
+#               },
+#               {
+#                 "key" : "svatek",
+#                 "doc_count" : 432,
+#                 "prumer" : {
+#                   "value" : 68.28377330368299
+#                 },
+#                 "kvantily" : {
+#                   "values" : {
+#                     "5.0" : -114.33899917602538,
+#                     "50.0" : 66.06999969482422,
+#                     "95.0" : 314.1890014648437
+#                   }
+#                 }
+#               }
+#             ]
+#           }
+#         }
+#       ]
+#     }
+#   }
+# }
+
+# ==================================================================
+# Dotaz 6 (ES|QL – porovnání s dotazem 3)
+# ==================================================================
+# Zadání:
+# Stejné zadání jako dotaz 3 (měsíční statistika spotových cen a počet záporných čtvrthodin),
+# zapsané v jazyce ES|QL.
+#
+# Vysvětlení:
+# ES|QL je proudový (piped) dotazovací jazyk: FROM vybere index, STATS ... BY seskupí podle
+# pole mesic (předpočítaný místní měsíc, keyword) a spočítá agregace, CASE převede logickou
+# hodnotu na 1/0, EVAL dopočítá sloupec, SORT seřadí. format=txt vrátí tabulku.
+# Porovnání s Query DSL: místo vnořeného JSON s date_histogram, stats a filter stačí několik řádků;
+# výsledek je plochá tabulka (sloupce), ne strom bucketů. DSL ale umí date_histogram s time_zone
+# přímo nad @timestamp – v ES|QL jsem pro shodný výsledek použil pole mesic připravené při úpravě dat
+# (ES|QL má i DATE_TRUNC, ten však pracuje v UTC). Výsledky obou dotazů se musí shodovat.
+#
+# Interpretace:
+# Výsledek se ve všech 12 měsících shoduje s dotazem 3 (počty, minima, maxima, průměry a počty záporných
+# čtvrthodin), což potvrzuje, že předpočítané pole mesic odpovídá místnímu měsíci z date_histogram s time_zone.
+# ES|QL navíc přímo vrátil podíl záporných čtvrthodin (sloupec spočítaný příkazem EVAL), který by v Query DSL
+# vyžadoval další pipeline agregaci bucket_script. Výstup ES|QL je přehledná tabulka, výstup DSL strom bucketů
+# v JSON, který je vhodnější pro další strojové zpracování a vnořené agregace (dotazy 4 a 5).
+
+POST /_query?format=txt
+{
+  "query": "FROM ceny | STATS ctvrthodin = COUNT(*), prumer = ROUND(AVG(cena_eur_mwh), 2), minimum = MIN(cena_eur_mwh), maximum = MAX(cena_eur_mwh), zaporne = SUM(CASE(zaporna_cena, 1, 0)) BY mesic | EVAL podil_zapornych_pct = ROUND(zaporne * 100.0 / ctvrthodin, 1) | SORT mesic"
+}
+
+# Výstup:
+#   ctvrthodin   |    prumer     |      minimum       |     maximum      |    zaporne    |     mesic     |podil_zapornych_pct
+# ---------------+---------------+--------------------+------------------+---------------+---------------+-------------------
+# 2880           |111.5          |-9.829999923706055  |396.04998779296875|1              |2025-11        |0.0
+# 2976           |107.02         |44.959999084472656  |366.6300048828125 |0              |2025-12        |0.0
+# 2976           |130.92         |14.020000457763672  |340.69000244140625|0              |2026-01        |0.0
+# 2688           |107.4          |-0.47999998927116394|240.57000732421875|14             |2026-02        |0.5
+# 2972           |109.92         |-4.71999979019165   |383.4599914550781 |29             |2026-03        |1.0
+# 2880           |81.82          |-489.2799987792969  |299.3999938964844 |385            |2026-04        |13.4
+# 2976           |97.88          |-500.0              |407.30999755859375|258            |2026-05        |8.7
+# 2880           |108.11         |-52.9900016784668   |692.1900024414062 |192            |2026-06        |6.7
+# 2976           |109.93         |-11.100000381469727 |358.0             |128            |2026-07        |4.3
+# 2976           |138.21         |-5.130000114440918  |487.3800048828125 |57             |2026-08        |1.9
+# 2880           |150.12         |-3.2899999618530273 |689.780029296875  |57             |2026-09        |2.0
+# 2980           |180.99         |-4.639999866485596  |551.8300170898438 |1              |2026-10        |0.0

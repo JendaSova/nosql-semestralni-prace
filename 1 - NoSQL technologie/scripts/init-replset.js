@@ -6,6 +6,12 @@
 //
 // Idempotence: sada se inicializuje jen tehdy, pokud ještě inicializovaná není (hello().setName),
 // uživatel se vytváří jen tehdy, pokud se pod ním nelze přihlásit.
+//
+// Restart s existujícími daty: mongod přijímá spojení (healthcheck ping projde) dřív, než z disku
+// načte konfiguraci replikační sady; do té doby hello() pole setName nevrací. Proto:
+//  - pokud se lze přihlásit jako správce, sada už určitě inicializovaná je (uživatel vzniká až po
+//    rs.initiate()) a skript jen počká, až uzel konfiguraci načte – rs.initiate() nevolá nikdy;
+//  - odpověď "already initialized" (kód 23 AlreadyInitialized) z rs.initiate() je úspěch, ne chyba.
 
 const RS_NAME = process.env.RS_NAME;
 const RS_MEMBERS = process.env.RS_MEMBERS.split(",");
@@ -44,7 +50,11 @@ try {
 }
 
 // 2) Inicializace replikační sady. hello() je povolen i bez přihlášení.
-if (db.hello().setName === RS_NAME) {
+if (authenticated) {
+  // sada existuje; po restartu uzel načítá konfiguraci z disku, počkáme na ni
+  waitFor(() => db.hello().setName === RS_NAME, "načtení konfigurace replikační sady");
+  log("replikační sada už je inicializovaná, přeskakuji rs.initiate()");
+} else if (db.hello().setName === RS_NAME) {
   log("replikační sada už je inicializovaná, přeskakuji rs.initiate()");
 } else {
   const config = {
@@ -54,8 +64,17 @@ if (db.hello().setName === RS_NAME) {
     members: RS_MEMBERS.map((host, i) => ({ _id: i, host: host, priority: i === 0 ? 2 : 1 })),
   };
   if (IS_CONFIG) config.configsvr = true;
-  const res = rs.initiate(config);
-  log(`rs.initiate(): ${JSON.stringify(res)}`);
+  try {
+    const res = rs.initiate(config);
+    log(`rs.initiate(): ${JSON.stringify(res)}`);
+  } catch (e) {
+    // pojistka pro souběh: sada mezitím vznikla (konfigurace se jen ještě nenačetla)
+    if (e.code === 23 || e.codeName === "AlreadyInitialized") {
+      log("rs.initiate(): sada už je inicializovaná (AlreadyInitialized), pokračuji");
+    } else {
+      throw e;
+    }
+  }
 }
 
 // 3) Čekání na primární uzel sady

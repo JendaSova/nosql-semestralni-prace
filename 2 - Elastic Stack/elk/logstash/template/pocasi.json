@@ -1,0 +1,82 @@
+{
+  "index_patterns": [
+    "pocasi"
+  ],
+  "priority": 200,
+  "_meta": {
+    "popis": "Hodinové počasí Open-Meteo pro okolí Voltuše, 1 dokument = 1 hodina",
+    "projekt": "semestrální práce NoSQL – 2. část"
+  },
+  "template": {
+    "settings": {
+      "index": {
+        "number_of_shards": 1,
+        "number_of_replicas": 1
+      }
+    },
+    "mappings": {
+      "dynamic": false,
+      "properties": {
+        "@timestamp": {
+          "type": "date"
+        },
+        "cas_utc": {
+          "type": "date",
+          "format": "strict_date_optional_time"
+        },
+        "cas_mistni": {
+          "type": "keyword"
+        },
+        "datum": {
+          "type": "date",
+          "format": "yyyy-MM-dd"
+        },
+        "hodina": {
+          "type": "short"
+        },
+        "mesic": {
+          "type": "keyword"
+        },
+        "den_v_tydnu": {
+          "type": "keyword"
+        },
+        "typ_dne": {
+          "type": "keyword"
+        },
+        "obdobi": {
+          "type": "keyword"
+        },
+        "teplota_c": {
+          "type": "float"
+        },
+        "oblacnost_pct": {
+          "type": "short"
+        },
+        "kategorie_oblacnosti": {
+          "type": "keyword"
+        },
+        "zareni_wm2": {
+          "type": "float"
+        },
+        "zareni_prime_wm2": {
+          "type": "float"
+        },
+        "zareni_rozptylene_wm2": {
+          "type": "float"
+        },
+        "slunecni_svit_min": {
+          "type": "float"
+        },
+        "srazky_mm": {
+          "type": "float"
+        },
+        "snih_cm": {
+          "type": "float"
+        },
+        "vitr_kmh": {
+          "type": "float"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,91 @@
+{
+  "index_patterns": [
+    "ceny"
+  ],
+  "priority": 200,
+  "_meta": {
+    "popis": "Výsledky denního trhu OTE (ČR), 1 dokument = 1 čtvrthodina",
+    "projekt": "semestrální práce NoSQL – 2. část"
+  },
+  "template": {
+    "settings": {
+      "index": {
+        "number_of_shards": 1,
+        "number_of_replicas": 1
+      }
+    },
+    "mappings": {
+      "dynamic": false,
+      "properties": {
+        "@timestamp": {
+          "type": "date"
+        },
+        "cas_utc": {
+          "type": "date",
+          "format": "strict_date_optional_time"
+        },
+        "cas_mistni": {
+          "type": "keyword"
+        },
+        "datum": {
+          "type": "date",
+          "format": "yyyy-MM-dd"
+        },
+        "hodina": {
+          "type": "short"
+        },
+        "ctvrthodina": {
+          "type": "short"
+        },
+        "interval": {
+          "type": "keyword"
+        },
+        "mesic": {
+          "type": "keyword"
+        },
+        "den_v_tydnu": {
+          "type": "keyword"
+        },
+        "typ_dne": {
+          "type": "keyword"
+        },
+        "obdobi": {
+          "type": "keyword"
+        },
+        "pasmo": {
+          "type": "keyword"
+        },
+        "cena_eur_mwh": {
+          "type": "float"
+        },
+        "cena_czk_mwh": {
+          "type": "float"
+        },
+        "kurz_czk_eur": {
+          "type": "float"
+        },
+        "zaporna_cena": {
+          "type": "boolean"
+        },
+        "mnozstvi_mwh": {
+          "type": "float"
+        },
+        "nakup_mwh": {
+          "type": "float"
+        },
+        "prodej_mwh": {
+          "type": "float"
+        },
+        "saldo_mwh": {
+          "type": "float"
+        },
+        "export_mwh": {
+          "type": "float"
+        },
+        "import_mwh": {
+          "type": "float"
+        }
+      }
+    }
+  }
+}

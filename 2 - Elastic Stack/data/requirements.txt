@@ -1,2 +1,4 @@
-# Knihovny Pythonu použité v analýze dat včetně verzí, např.:
-# pandas==X.Y.Z
+pandas==3.0.5
+matplotlib==3.11.2
+notebook==7.7.0
+ipykernel==7.4.0

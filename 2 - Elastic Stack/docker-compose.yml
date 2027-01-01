@@ -1,6 +1,133 @@
-# Celé řešení 2. části se spouští příkazem: docker compose up -d
-# Konfigurovatelné hodnoty (verze obrazů, hesla, porty, cesty) načítejte ze souboru .env.
-# Bez atributu version, verze obrazů explicitně (tag latest je zakázán),
-# healthcheck u Elasticsearch a Kibany, jednorázové služby pro nastavení zabezpečení a import dashboardu.
+# 2. část – Elastic Stack: domácí FVE, počasí a spotové ceny elektřiny
+# Spuštění: cp .env.example .env && docker compose up -d
+#
+# Pořadí startu:
+#   elasticsearch (healthy) -> setup (completed: hesla, role, uživatel Logstashe)
+#   -> logstash (healthy, import 6 souborů do indexů fve, pocasi, ceny)
+#   -> kibana (healthy) -> dashboard-import (completed: import uložených objektů z results/*.ndjson)
 
-services: {}
+x-elastic-image: &es-image docker.elastic.co/elasticsearch/elasticsearch:${ELASTIC_VERSION}
+
+services:
+
+  # ---------- Elasticsearch: jeden uzel, zabezpečení zapnuté ----------
+  elasticsearch:
+    image: *es-image
+    hostname: elasticsearch
+    restart: unless-stopped
+    mem_limit: ${ES_MEM_LIMIT}
+    environment:
+      # počáteční heslo vestavěného uživatele elastic (setup ho dále udržuje podle .env)
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD}
+      ES_JAVA_OPTS: ${ES_JAVA_OPTS}
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+      - ${ELK_DIR}/elasticsearch/config/elasticsearch.yml:/usr/share/elasticsearch/config/elasticsearch.yml:ro
+    ports:
+      - "127.0.0.1:${ES_PORT}:9200"
+    healthcheck:
+      # stav clusteru green nebo yellow (yellow = nepřiřazené repliky na jediném uzlu, viz README)
+      test: ["CMD-SHELL", "curl -s -u \"elastic:$${ELASTIC_PASSWORD}\" \"http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s\" | grep -qE '\"status\":\"(green|yellow)\"'"]
+      interval: 10s
+      timeout: 10s
+      retries: 60
+      start_period: 60s
+      start_interval: 5s
+    networks: [elk]
+
+  # ---------- jednorázové nastavení zabezpečení ----------
+  setup:
+    image: *es-image
+    restart: "no"
+    entrypoint: ["bash", "/setup/setup.sh"]
+    environment:
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD}
+      KIBANA_SYSTEM_PASSWORD: ${KIBANA_SYSTEM_PASSWORD}
+      LOGSTASH_INTERNAL_PASSWORD: ${LOGSTASH_INTERNAL_PASSWORD}
+    volumes:
+      - ${ELK_DIR}/setup:/setup:ro
+      # jen pro ruční spuštění dotazů skriptem run-queries.sh (viz HOWTO.md)
+      - ${ELK_DIR}/queries:/queries:ro
+    depends_on:
+      elasticsearch: { condition: service_healthy }
+    networks: [elk]
+
+  # ---------- Logstash: 6 pipeline (CSV -> indexy fve, pocasi, ceny) ----------
+  logstash:
+    image: docker.elastic.co/logstash/logstash:${ELASTIC_VERSION}
+    hostname: logstash
+    restart: unless-stopped
+    mem_limit: ${LS_MEM_LIMIT}
+    environment:
+      LS_JAVA_OPTS: ${LS_JAVA_OPTS}
+      # heslo se v pipeline čte jako ${LOGSTASH_INTERNAL_PASSWORD}
+      LOGSTASH_INTERNAL_PASSWORD: ${LOGSTASH_INTERNAL_PASSWORD}
+    volumes:
+      - ${ELK_DIR}/logstash/config/logstash.yml:/usr/share/logstash/config/logstash.yml:ro
+      - ${ELK_DIR}/logstash/config/pipelines.yml:/usr/share/logstash/config/pipelines.yml:ro
+      - ${ELK_DIR}/logstash/pipeline:/usr/share/logstash/pipeline:ro
+      - ${ELK_DIR}/logstash/template:/usr/share/logstash/template:ro
+      - ${DATA_DIR}:/usr/share/logstash/csv:ro
+      - ls-data:/usr/share/logstash/data
+    healthcheck:
+      # API Logstashe odpovídá až po načtení všech pipeline
+      test: ["CMD-SHELL", "curl -s http://localhost:9600/_node/pipelines | grep -q ceny_leto"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+      start_interval: 5s
+    depends_on:
+      elasticsearch: { condition: service_healthy }
+      setup: { condition: service_completed_successfully }
+    networks: [elk]
+
+  # ---------- Kibana ----------
+  kibana:
+    image: docker.elastic.co/kibana/kibana:${ELASTIC_VERSION}
+    hostname: kibana
+    restart: unless-stopped
+    mem_limit: ${KIBANA_MEM_LIMIT}
+    environment:
+      KIBANA_SYSTEM_PASSWORD: ${KIBANA_SYSTEM_PASSWORD}
+      KIBANA_ENCRYPTION_KEY: ${KIBANA_ENCRYPTION_KEY}
+    volumes:
+      - ${ELK_DIR}/kibana/config/kibana.yml:/usr/share/kibana/config/kibana.yml:ro
+      - kibana-data:/usr/share/kibana/data
+    ports:
+      - "127.0.0.1:${KIBANA_PORT}:5601"
+    healthcheck:
+      # připravená Kibana přesměruje na přihlášení (302), při startu vrací 503
+      test: ["CMD-SHELL", "curl -s -I http://localhost:5601 | grep -q 'HTTP/1.1 302 Found'"]
+      interval: 10s
+      timeout: 10s
+      retries: 60
+      start_period: 90s
+      start_interval: 5s
+    depends_on:
+      setup: { condition: service_completed_successfully }
+    networks: [elk]
+
+  # ---------- jednorázový import dashboardu (results/*.ndjson) ----------
+  dashboard-import:
+    image: *es-image
+    restart: "no"
+    entrypoint: ["bash", "/setup/import-dashboard.sh"]
+    environment:
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD}
+    volumes:
+      - ${ELK_DIR}/setup:/setup:ro
+      - ${RESULTS_DIR}:/results:ro
+    depends_on:
+      kibana: { condition: service_healthy }
+      logstash: { condition: service_healthy }
+    networks: [elk]
+
+networks:
+  elk:
+    name: fve-elk
+
+volumes:
+  es-data:
+  ls-data:
+  kibana-data:

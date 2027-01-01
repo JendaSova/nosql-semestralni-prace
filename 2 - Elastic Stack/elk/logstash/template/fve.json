@@ -1,0 +1,78 @@
+{
+  "index_patterns": [
+    "fve"
+  ],
+  "priority": 200,
+  "_meta": {
+    "popis": "Denní energetická bilance domácí FVE (SEMS+), 1 dokument = 1 den",
+    "projekt": "semestrální práce NoSQL – 2. část"
+  },
+  "template": {
+    "settings": {
+      "index": {
+        "number_of_shards": 1,
+        "number_of_replicas": 1
+      }
+    },
+    "mappings": {
+      "dynamic": false,
+      "properties": {
+        "@timestamp": {
+          "type": "date"
+        },
+        "datum": {
+          "type": "date",
+          "format": "yyyy-MM-dd"
+        },
+        "mesic": {
+          "type": "keyword"
+        },
+        "den_v_tydnu": {
+          "type": "keyword"
+        },
+        "typ_dne": {
+          "type": "keyword"
+        },
+        "obdobi": {
+          "type": "keyword"
+        },
+        "elektrarna": {
+          "type": "keyword"
+        },
+        "obec": {
+          "type": "keyword"
+        },
+        "vykon_kwp": {
+          "type": "float"
+        },
+        "vyroba_kwh": {
+          "type": "float"
+        },
+        "do_site_kwh": {
+          "type": "float"
+        },
+        "nakup_kwh": {
+          "type": "float"
+        },
+        "nabijeni_kwh": {
+          "type": "float"
+        },
+        "vybijeni_kwh": {
+          "type": "float"
+        },
+        "baterie_anomalie": {
+          "type": "boolean"
+        },
+        "vlastni_spotreba_vyroby_kwh": {
+          "type": "float"
+        },
+        "spotreba_domu_kwh": {
+          "type": "float"
+        },
+        "sobestacnost_pct": {
+          "type": "float"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,24 @@
+# Registrace pipeline: každý datový soubor má vlastní pipeline (samostatný soubor .conf),
+# dvě pipeline každé kolekce zapisují do společného indexu kolekce (fve, pocasi, ceny).
+# pipeline.workers: 1 – malé soubory, zachované pořadí událostí; batch.size – počet událostí v dávce.
+
+- pipeline.id: fve_zima
+  path.config: "/usr/share/logstash/pipeline/fve_zima.conf"
+  pipeline.workers: 1
+- pipeline.id: fve_leto
+  path.config: "/usr/share/logstash/pipeline/fve_leto.conf"
+  pipeline.workers: 1
+- pipeline.id: pocasi_zima
+  path.config: "/usr/share/logstash/pipeline/pocasi_zima.conf"
+  pipeline.workers: 1
+- pipeline.id: pocasi_leto
+  path.config: "/usr/share/logstash/pipeline/pocasi_leto.conf"
+  pipeline.workers: 1
+- pipeline.id: ceny_zima
+  path.config: "/usr/share/logstash/pipeline/ceny_zima.conf"
+  pipeline.workers: 1
+  pipeline.batch.size: 500
+- pipeline.id: ceny_leto
+  path.config: "/usr/share/logstash/pipeline/ceny_leto.conf"
+  pipeline.workers: 1
+  pipeline.batch.size: 500

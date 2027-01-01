@@ -2,8 +2,8 @@
 // Běží v síťovém jmenném prostoru služby mongos (network_mode: service:mongos), takže pro
 // prvního uživatele clusteru platí výjimka localhost na mongos.
 //
-// Pořadí: správce -> výchozí write/read concern -> shardy -> uživatelé -> kolekce s validací
-//         -> sharding kolekcí -> velikost chunků -> indexy
+// Pořadí: správce -> výchozí write/read concern -> shardy -> uživatelé -> primární shard databáze
+//         -> kolekce s validací -> sharding kolekcí -> velikost chunků -> indexy
 // Každý krok nejdřív ověří aktuální stav a provede se jen tehdy, pokud ještě proveden nebyl.
 
 load("/scripts/schemas.js");
@@ -11,6 +11,10 @@ load("/scripts/schemas.js");
 const ROOT_USER = process.env.MONGO_ROOT_USER;
 const ROOT_PASSWORD = process.env.MONGO_ROOT_PASSWORD;
 const DB_NAME = "pid";
+// Primární shard databáze pid: leží na něm neshardovaná kolekce routes. MongoDB by ho jinak zvolil
+// automaticky při vytvoření databáze (shard s nejmenším objemem dat), takže by se mezi čistými
+// starty lišil; pevná volba zajistí, že architektura odpovídá dokumentaci při každém spuštění.
+const PRIMARY_SHARD = "shard2rs";
 
 const SHARDS = {
   shard1rs: "shard1rs/shard1-a:27017,shard1-b:27017,shard1-c:27017",
@@ -92,7 +96,34 @@ ensureUser(process.env.MONGO_APP_USER, process.env.MONGO_APP_PASSWORD,
 ensureUser(process.env.MONGO_READER_USER, process.env.MONGO_READER_PASSWORD,
            [{ role: "read", db: DB_NAME }]);
 
-// ---------- 5) kolekce s povinnou validací $jsonSchema ----------
+// ---------- 5) primární shard databáze pid (před vytvořením kolekcí) ----------
+// Databáze se založí bez kolekcí a případně se přesune na PRIMARY_SHARD, dokud je prázdná –
+// movePrimary tak nepřesouvá žádná data. Při opakovaném spuštění je primární shard už správný a nic se neděje.
+function runAdmin(cmd) {
+  // mongosh může chybu příkazu vrátit jako { ok: 0 } nebo vyhodit výjimku – sjednotíme na výjimku
+  const res = admin.runCommand(cmd);
+  if (res.ok !== 1) throw new Error(`${JSON.stringify(cmd)}: ${res.errmsg || JSON.stringify(res)}`);
+  return res;
+}
+let dbInfo = config.databases.findOne({ _id: DB_NAME });
+if (dbInfo === null) {
+  try {
+    // novější verze umí primární shard zvolit rovnou při založení databáze
+    runAdmin({ enableSharding: DB_NAME, primaryShard: PRIMARY_SHARD });
+  } catch (e) {
+    runAdmin({ enableSharding: DB_NAME });
+  }
+  dbInfo = config.databases.findOne({ _id: DB_NAME });
+  log(`databáze ${DB_NAME} založena, primární shard ${dbInfo.primary}`);
+}
+if (dbInfo.primary === PRIMARY_SHARD) {
+  log(`primární shard databáze ${DB_NAME} je ${PRIMARY_SHARD}`);
+} else {
+  runAdmin({ movePrimary: DB_NAME, to: PRIMARY_SHARD });
+  log(`primární shard databáze ${DB_NAME} přesunut z ${dbInfo.primary} na ${PRIMARY_SHARD}`);
+}
+
+// ---------- 6) kolekce s povinnou validací $jsonSchema ----------
 const existingCollections = pid.getCollectionNames();
 for (const [name, schema] of Object.entries(PID_SCHEMAS)) {
   const validation = {
@@ -110,7 +141,7 @@ for (const [name, schema] of Object.entries(PID_SCHEMAS)) {
   }
 }
 
-// ---------- 6) sharding kolekcí a velikost chunku ----------
+// ---------- 7) sharding kolekcí a velikost chunku ----------
 function isSharded(ns) {
   // od MongoDB 8.0 jsou v config.collections i neshardované "sledované" kolekce (unsplittable)
   const c = config.collections.findOne({ _id: ns });
@@ -129,7 +160,7 @@ for (const [name, def] of Object.entries(SHARDED)) {
   log(`kolekce ${ns}: velikost chunku ${def.chunkSizeMB} MB`);
 }
 
-// ---------- 7) sekundární indexy (createIndex je idempotentní) ----------
+// ---------- 8) sekundární indexy (createIndex je idempotentní) ----------
 for (const [name, list] of Object.entries(INDEXES)) {
   for (const idx of list) {
     pid.getCollection(name).createIndex(idx.key, idx.options);
